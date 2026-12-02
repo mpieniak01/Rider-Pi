@@ -70,6 +70,18 @@ def _temporal_action_valid(config, expected, decision, temporal):
         )
     if decision.get("action") == "go":
         return temporal.get("risk") == "clear" and factor == 1 and decision.get("state") == "clear"
+    if (
+        decision.get("motion_reason") == "recon_heading_clear"
+        and isinstance(decision.get("recon"), dict)
+        and decision.get("action") in {"steer_left", "steer_right"}
+    ):
+        return (
+            temporal.get("action") == "go"
+            and temporal.get("state") == "clear"
+            and temporal.get("risk") == "clear"
+            and factor == 1
+            and decision.get("state") == "clear"
+        )
     # Steering still needs the original independent sector/ground checks.
     return steering and factor == 0 and temporal.get("state") == "obstacle"
 

@@ -33,6 +33,7 @@ class TrialPreparation:
             "phase_timings_ms": {},
         }
         self.is_journey = body.get("journey_version") == 1
+        self.recon = body.get("recon")
         self.warm_reused = False
         prefix = "journey-" if self.is_journey else "trial-"
         self.local_id = prefix + hashlib.sha256(body["request_id"].encode()).hexdigest()[:32]
@@ -50,6 +51,7 @@ class TrialPreparation:
         row = {
             "request_id": self.body["request_id"],
             **({"journey_version": 1} if self.is_journey else {}),
+            **({"recon": self.recon} if self.recon is not None else {}),
             "phase": phase,
             "state": state,
             "elapsed_ms": round((now - self.context["started"]) * 1000, 2),
@@ -180,6 +182,14 @@ class TrialPreparation:
             or avoidance.get("sweep_verified") is not True
         ):
             raise TrialError("navigation_journey_avoidance_required")
+        if self.recon is not None:
+            from services.axis_guidance import selection as guidance
+
+            capability = safety.get("navigation_recon_version")
+            if type(capability) is not int or capability != 1:
+                raise TrialError("navigation_recon_update_required")
+            if (guidance(policy) or {}).get("motion_mode") not in {"steer", "auto"}:
+                raise TrialError("navigation_recon_geometry_required")
         from services.navigation_config import validate
 
         try:
@@ -210,6 +220,11 @@ class TrialPreparation:
         ):
             raise TrialError("navigation_executor_update_required")
         self.context.update(owner=safety.get("owner"), state=safety["state"], sequence=safety.get("last_seq"))
+        journey = safety.get("journey") or {}
+        if safety["state"] == "ARMED" and (
+            self.recon is not None or (journey.get("active") is True and journey.get("recon") is not None)
+        ):
+            raise TrialError("navigation_motion_task_active", details={"active_owner": safety.get("owner")})
         self.guard()
         policy = self.policy()
         if not policy.get("verified") or not policy.get("calibration_id") or not policy.get("model_sha256"):
@@ -249,6 +264,7 @@ class TrialPreparation:
             timeout_s=min(2.0, max(0.01, self.context["deadline"] - self.clock())),
             max_age_ms=config.get("decision_budget_ms", 300),
             **({"journey_version": 1} if self.is_journey else {}),
+            **({"recon_version": 1} if self.recon is not None else {}),
             **({"temporal_version": 1} if config.get("behavior", {}).get("profile_id", "legacy") != "legacy" else {}),
             **({"model_tuning_version": 1} if config.get("perception", {}).get("semantic_models") else {}),
             **({"input_region_version": 1} if config.get("perception", {}).get("input_region") else {}),
@@ -300,6 +316,7 @@ class TrialPreparation:
                 timeout_s=min(2.0, max(0.01, self.context["deadline"] - self.clock())),
                 max_age_ms=self.policy().get("decision_budget_ms", 300),
                 journey_version=1,
+                **({"recon_version": 1} if self.recon is not None else {}),
                 **({"input_region_version": 1} if self.policy().get("perception", {}).get("input_region") else {}),
             )
         except ComputeError as exc:
@@ -347,6 +364,7 @@ class TrialPreparation:
                         "journey_version": 1,
                         "journey_id": self.body["request_id"],
                         "operator_origin_generation": self.body["generation"],
+                        **({"recon": self.recon} if self.recon is not None else {}),
                     }
                     if self.is_journey
                     else {"lease_s": 10.0}
@@ -411,6 +429,12 @@ class TrialPreparation:
                     and (row.get("journey") or {}).get("active") is True
                     and type((row.get("journey") or {}).get("version")) is int
                     and row["journey"]["version"] == 1
+                    and (
+                        self.recon is None
+                        or all(
+                            (row["journey"].get("recon") or {}).get(key) == value for key, value in self.recon.items()
+                        )
+                    )
                 )
                 and isinstance(row.get("run_id"), str)
                 and row["run_id"]
@@ -508,6 +532,7 @@ class TrialPreparation:
 
         if isinstance(error, ComputeError) and error.code in {
             "navigation_journey_update_required",
+            "navigation_recon_update_required",
             "navigation_input_region_update_required",
             "navigation_collision_update_required",
             "navigation_guidance_update_required",

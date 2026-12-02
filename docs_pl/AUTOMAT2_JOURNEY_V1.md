@@ -130,3 +130,40 @@ kamery wybranej przez nowego właściciela ani odebrać mu sterowania.
 Bez interwencji przekroczenie budżetu nadal jest błędem 504; nie zwiększono
 TTL, prędkości ani czasu impulsu. Błędy walidacji wejścia i backendu zachowują
 własne kody; anulowanie nie maskuje braku wymaganych możliwości wykonawcy.
+
+## Rekonesans v1
+
+Panel Automat2 pozwala wybrać Rekonesans i ustawić czas od 15 do 120 sekund.
+Żądanie `POST /api/navigation/journey` zawiera zwykłe pola i jawną zgodę
+podróży oraz dodatkowy obiekt `"recon": {"version": 1, "duration_s": 45}`.
+Limit biegnie od ARM na Pi. Wykonawca stosuje limit niezależnie od krótszego
+watchdoga klatek. Zwykła podróż przesyła dotychczasowe pola bez `recon`.
+
+Obie strony muszą zgłosić `navigation_recon_version: 1`. Potrzebny jest
+zaakceptowany profil jazdy v3 z geometrią kolizji w trybie `image` i wyborem
+`steer` lub `auto`. Obrys łuku i przednia strefa muszą być obserwowalne w
+ustawieniu kamery. Obrót w miejscu pozostaje częścią istniejącego omijania w
+trybie `auto` po kwalifikacji osobnego obrysu.
+
+Po czterech zatwierdzonych impulsach prosto Pi zatrzymuje jazdę do oceny
+kolejnego kierunku. Wybiera stronę z mniejszą liczbą własnych korekt podczas tej
+misji. Klatka zawiera `recon: {version, scan_id, side}`. Venom odsyła dokładnie
+te pola, a Pi sprawdza dowody trzech świeżych klatek dla wybranej strony.
+Pierwsze dwie wnoszą polecenia zerowe. Trzecia może zezwolić na pojedynczy łuk.
+Po korekcie Pi odczekuje koniec zezwolenia i co najmniej 100 ms przed przyjęciem
+nowej obserwacji do ruchu. Jeśli łuk pozostaje niedostępny, Pi sprawdza drugą
+stronę. Może wrócić do jazdy prosto przy potwierdzonym korytarzu. Przeszkoda na
+torze nadal podlega dotychczasowemu omijaniu Automat2.
+
+`journey.recon` w statusie zawiera `version`, `duration_s`, `phase`
+(`advance`, `scan`, `settling`), `scan_id`, `side`, `segments` i `turns`.
+Liczniki opisują zakończone serie impulsów i zgłoszone łuki. Pamięć kierunków
+jest lokalna dla jednej misji. Osiągnięcie limitu daje `completed` z
+`recon_time_limit`. Brak potwierdzonego toru może zakończyć misję jako
+`blocked` z `recon_no_safe_exit` lub przyczyną istniejącego omijania.
+
+Pi odrzuca drugi start ruchu konfliktujący z Rekonesansem przed zmianą
+zasobów. STOP i ręczne przejęcie zachowują pierwszeństwo. Podgląd może
+współdzielić ten sam strumień. Zmiana profilu kamery jest blokowana podczas
+aktywnego rekonesansu, a jawne wyłączenie kamery kończy misję. Plan A* do HOME
+pozostaje dostępny w podglądzie lokalnego Navigatora, jeśli został wcześniej opublikowany.

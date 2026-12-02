@@ -1,0 +1,162 @@
+"""Bounded local exploration over the existing journey and steering lease."""
+
+from apps.safety.journey import validate_recon
+from services.collision_geometry import evidence_valid, path_valid
+from services.navigation_behavior import active, reply_valid
+
+ADVANCE_PULSES = 4
+SCAN_SAMPLES = 5
+SETTLE_S = 0.1
+SAMPLE_GAP_S = 0.5
+SIDES = ("left", "right")
+
+
+class ReconProgress:
+    def __init__(self, options, clock, elapsed_s):
+        self.options = validate_recon(options)
+        self.deadline = clock() + max(0.0, self.options["duration_s"] - elapsed_s)
+        self.phase = "advance"
+        self.side = None
+        self.scan_id = 0
+        self.segments = 0
+        self.turns = 0
+        self._side_visits = dict.fromkeys(SIDES, 0)
+        self._advance_pulses = 0
+        self._settle_until = float("-inf")
+        self._scanned_sides = set()
+        self._examined = 0
+        self._qualified = 0
+        self._last_scan_at = None
+        self._blocked = 0
+
+    def request(self):
+        return {"version": self.options["version"], "scan_id": self.scan_id, "side": self.side}
+
+    def snapshot(self):
+        return {**self.request(), **self.options, "phase": self.phase, "segments": self.segments, "turns": self.turns}
+
+    def echo_matches(self, decision):
+        echo = decision.get("recon")
+        return (
+            isinstance(echo, dict)
+            and type(echo.get("version")) is int
+            and type(echo.get("scan_id")) is int
+            and echo == self.request()
+        )
+
+    def settling(self, captured):
+        return captured <= self._settle_until
+
+    def _select_side(self, side):
+        if self.side != side:
+            self.scan_id += 1
+        self.side = side
+        self._examined = self._qualified = 0
+        self._last_scan_at = None
+
+    def advanced(self, permit_end, *, obstacle_recovery):
+        self.phase = "advance"
+        self._blocked = 0
+        if obstacle_recovery:
+            return
+        self._advance_pulses += 1
+        if self._advance_pulses >= ADVANCE_PULSES:
+            self._advance_pulses = 0
+            self.segments += 1
+            self.phase = "scan"
+            self._scanned_sides.clear()
+            self._settle_until = permit_end + SETTLE_S
+            self._select_side(min(SIDES, key=self._side_visits.get))
+
+    def obstacle(self):
+        self.phase = "advance"
+        self._select_side(None)
+        self._advance_pulses = 0
+
+    def corrected(self, permit_end, *, survey_turn):
+        if survey_turn:
+            self._side_visits[self.side] += 1
+            self.turns += 1
+        self.phase = "settling"
+        self._settle_until = permit_end + SETTLE_S
+        self._select_side(None)
+        self._advance_pulses = self._blocked = 0
+
+    @staticmethod
+    def _temporal_clear(config, decision):
+        if not active(config):
+            return True
+        temporal = decision.get("temporal")
+        if not isinstance(temporal, dict) or temporal.get("state") != "clear":
+            return False
+        spatial = temporal.get("spatial")
+        return (
+            isinstance(spatial, dict)
+            and spatial.get("valid") is True
+            and spatial.get("hard_stop") is not True
+            and reply_valid(config, {**decision, "action": "go"})
+        )
+
+    def _clear_evidence(self, config, decision, *, side=None):
+        return (
+            decision.get("state") == "clear"
+            and decision.get("raw_state", "clear") == "clear"
+            and decision.get("model_sha256") == config["model_sha256"]
+            and type(decision.get("farther_outlier_pixels")) is int
+            and decision["farther_outlier_pixels"] == 0
+            and evidence_valid(config, decision)
+            and (side is None or self._temporal_clear(config, decision))
+            and all(
+                path_valid(decision, key)
+                and type(decision["paths"][key].get("farther_outlier_pixels")) is int
+                and decision["paths"][key]["farther_outlier_pixels"] == 0
+                for key in ("center", "guard", *((side,) if side is not None else ()))
+            )
+        )
+
+    def may_steer(self, config, decision, captured):
+        return (
+            self.phase == "scan"
+            and self.side is not None
+            and decision["action"] == "steer_" + self.side
+            and not self.settling(captured)
+            and self._qualified >= 2
+            and self._last_scan_at is not None
+            and 0 < captured - self._last_scan_at <= SAMPLE_GAP_S
+            and self._clear_evidence(config, decision, side=self.side)
+        )
+
+    def paused(self, config, decision, captured):
+        reason = decision.get("motion_reason")
+        if decision.get("state") == "obstacle":
+            self.obstacle()
+            if reason in {"avoidance_no_clear_maneuver", "avoidance_selected_side_blocked"}:
+                self._blocked += 1
+            else:
+                self._blocked = 0
+            return "recon_no_safe_exit" if self._blocked >= SCAN_SAMPLES else None
+        self._blocked = 0
+        if self.side is None or self.settling(captured):
+            return None
+        consecutive = self._last_scan_at is None or 0 < captured - self._last_scan_at <= SAMPLE_GAP_S
+        self._last_scan_at = captured
+        self._examined += 1
+        count = decision.get("maneuver_clear_count")
+        if (
+            reason == "recon_scanning"
+            and type(count) is int
+            and count in {1, 2}
+            and self._clear_evidence(config, decision, side=self.side)
+        ):
+            self._qualified = min(count, self._qualified + 1) if consecutive else 1
+        else:
+            self._qualified = 0
+        if self._examined < SCAN_SAMPLES:
+            return None
+        self._scanned_sides.add(self.side)
+        alternate = next((side for side in SIDES if side not in self._scanned_sides), None)
+        self._select_side(alternate)
+        if alternate is not None:
+            return None
+        self.phase = "advance"
+        return None if self._clear_evidence(config, decision) else "recon_no_safe_exit"

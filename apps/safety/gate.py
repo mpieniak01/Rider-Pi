@@ -117,6 +117,8 @@ class MotionGate:
     def poll(self) -> None:
         if self.blocked():
             self.latch_estop("external_estop")
+        elif self.state == "ARMED" and self.journey.time_limit_reached(self.clock()):
+            self.disarm("recon_time_limit")
         elif self.state == "ARMED" and self.arming_mode in {"timed", "journey"} and self.clock() >= self.lease_deadline:
             self.disarm("decision_timeout" if self.arming_mode == "journey" else "consent_expired")
         elif self.state == "ARMED" and os.getenv("MOTION_ENABLE") == "0":
@@ -287,7 +289,9 @@ class MotionGate:
         owner, plan, mode, lease = self._arming_parameters(command, context)
         requested_panel = self._requested_panel(command, owner, mode)
         if self.state == "ARMED":
-            if mode == "journey" and command.get("journey_id") != self.journey.id:
+            if mode == "journey" and (
+                command.get("journey_id") != self.journey.id or command.get("recon") != self.journey.recon
+            ):
                 raise ValueError("navigation_journey_active")
             if (self.owner, self.execution_context, self.arming_mode) != (owner, context, mode):
                 raise ValueError("already_armed_disarm_first")
@@ -379,6 +383,7 @@ class MotionGate:
             "panel_control": {"version": 1, "holder": self.panel_id},
             "operator_control": self.operator_control.snapshot(),
             "navigation_journey_version": 1,
+            "navigation_recon_version": 1,
             "operator_intervention_version": 1,
             "operator_height_intervention_version": 1,
             "operator_posture_intervention_version": 1,

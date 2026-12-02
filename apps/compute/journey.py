@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 class JourneyProgress:
-    def __init__(self, identity, clock):
+    def __init__(self, identity, clock, *, recon=None, elapsed_s=0.0):
         if (
             not isinstance(identity, dict)
             or set(identity) != {"version", "id", "maneuver_epoch"}
@@ -17,9 +17,12 @@ class JourneyProgress:
             or identity["maneuver_epoch"] != 0
         ):
             raise ValueError("navigation_journey_invalid")
+        from apps.compute.recon import ReconProgress
+
         self.context = dict(identity)
+        self.recon = ReconProgress(recon, clock, elapsed_s) if recon is not None else None
         self.clock = clock
-        self.started = clock()
+        self.started = clock() - elapsed_s
         self.ended = None
         self.active = True
         self.state = "qualifying"
@@ -55,6 +58,7 @@ class JourneyProgress:
             and (self.host_session is None or host == self.host_session)
             and (not self.source_bound or context == self.source_context)
         )
+        valid = valid and (self.recon.echo_matches(decision) if self.recon is not None else "recon" not in decision)
         if valid and self.host_session is None:
             self.host_session = host
             self.source_context = context
@@ -101,7 +105,9 @@ class JourneyProgress:
             self.active = False
             self.ended = self.clock()
             self.reason = reason
-            if reason.startswith("avoidance_"):
+            if reason == "recon_time_limit":
+                self.state = "completed"
+            elif reason == "recon_no_safe_exit" or reason.startswith("avoidance_"):
                 self.state = "blocked"
             elif reason in {
                 "operator_stop",
@@ -116,6 +122,7 @@ class JourneyProgress:
     def snapshot(self):
         return {
             **self.context,
+            **({"recon": self.recon.snapshot()} if self.recon is not None else {}),
             "active": self.active,
             "state": self.state,
             "reason": self.reason,

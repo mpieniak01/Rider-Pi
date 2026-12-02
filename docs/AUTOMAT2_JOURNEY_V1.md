@@ -132,3 +132,42 @@ must neither re-arm nor revoke the new operator's authority or camera choice.
 Without an intervention, exceeding the preparation budget still returns 504.
 Input validation and backend failures retain their own error codes. This changes
 error precedence, not driving speed, pulse duration, TTL or physical clearance.
+
+## Reconnaissance v1
+
+Select Reconnaissance in the Automat2 panel and set a duration from 15 to 120
+seconds. Send the usual explicit journey consent and
+`"recon": {"version": 1, "duration_s": 45}` to
+`POST /api/navigation/journey`. The duration starts at Pi ARM. The executor
+enforces it alongside the shorter image feedback watchdog. A regular journey
+uses its existing fields.
+
+Both peers must advertise `navigation_recon_version: 1`. Reconnaissance uses
+an accepted v3 `image` collision policy with `steer` or `auto` guidance.
+The camera must cover the selected curved and forward envelopes. In-place
+rotation remains available to the existing obstacle avoidance behavior in
+`auto` once the independent rotation envelope is calibrated and qualified.
+
+After four admitted forward pulses, Pi pauses to assess a direction. It
+prefers the side with fewer exploration corrections in the current mission.
+Each frame carries `recon: {version, scan_id, side}`, which Venom echoes.
+Pi checks three fresh observations of the requested path. The first two
+submit zero. The third may authorize one curved pulse. Motion decisions after
+the pulse require a capture after its permit and a settling interval of at
+least 100 ms. Pi tries the other side when the first stays unavailable and can
+continue straight with a qualified forward corridor. The existing Automat2
+avoidance policy handles obstacles in the forward path.
+
+Status includes `journey.recon` with `version`, `duration_s`, `phase`
+(`advance`, `scan`, `settling`), `scan_id`, `side`, `segments` and `turns`.
+Counts describe admitted pulse sequences and submitted exploration curves.
+Direction history is local to the mission. When the time limit is reached,
+the mission reports `completed` with `recon_time_limit`. If no safe path is
+qualified, the mission can report `blocked` with `recon_no_safe_exit` or an
+existing avoidance reason.
+
+Pi refuses motion starts that conflict with reconnaissance before taking
+over resources. STOP and manual takeover retain priority. A passive preview
+may share the active stream. Camera profile changes are blocked during
+reconnaissance. Explicit camera OFF ends the mission. The local Navigator's
+A* return plan can be inspected when a passive plan has already been published.

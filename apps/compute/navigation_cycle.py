@@ -19,13 +19,14 @@ class NavigationCycle:
         frame, age = received
         captured, meta = self._frame_metadata(age)
         received, decision = self._request_decision(meta, frame, captured)
-        if not received:
+        if not received or self.run_id != meta["run_id"]:
             return
         if self.policy["mode"] == "drive":
             admitted, decision = self._apply_decision(decision, meta, captured)
             if not admitted:
                 return
-        self._finish_cycle(decision)
+        if self.run_id == meta["run_id"]:
+            self._finish_cycle(decision)
 
     def _receive_frame(self, source):
         frame = self._timed("frame_wait_ms", source.recv, 50)
@@ -91,11 +92,16 @@ class NavigationCycle:
 
         if active(self.policy):
             meta["behavior"] = self.policy["behavior"]
-        if self.policy["mode"] == "drive" and self.lease.journey is not None:
-            meta["journey"] = dict(self.lease.journey.context)
+        scout_settling = False
+        if self.policy["mode"] == "drive":
+            journey, recon, scout_settling = self.lease.frame_context(captured)
+            if journey is not None:
+                meta["journey"] = journey
+            if recon is not None:
+                meta["recon"] = recon
         if self.policy.get("avoidance", {}).get("enabled"):
             motion_phase = "ready"
-            if self.turn_capture_after is not None and captured <= self.turn_capture_after:
+            if scout_settling or (self.turn_capture_after is not None and captured <= self.turn_capture_after):
                 motion_phase = (
                     "steer_wait" if self.policy["avoidance"].get("protocol_version", 2) == 3 else "turn_settling"
                 )
@@ -109,6 +115,8 @@ class NavigationCycle:
     def _request_decision(self, meta, frame, captured):
         request_started = self.clock()
         requested_lease, requested_generation = self.lease, self.generation
+        if meta.get("run_id", requested_lease.run_id) != requested_lease.run_id:
+            return False, None
         self.request_roundtrip_ms = self.response_age_ms = None
         self.request_attempt = {
             "run_id": meta.get("run_id"),
@@ -120,6 +128,8 @@ class NavigationCycle:
         try:
             decision = self.request(meta, frame["data"], frame["content_type"])
         except Exception as exc:
+            if self.lease is not requested_lease:
+                return False, None
             failed_at = time.time()
             self._finish_request("failed", type(exc).__name__)
             if self._operator_stopped_request(exc, meta, failed_at, requested_lease, requested_generation):
@@ -131,6 +141,8 @@ class NavigationCycle:
             self._record_retry_result(exc, meta, frame, bounded_retry)
             if not bounded_retry:
                 self.closed.wait(0.2)
+            return False, None
+        if self.lease is not requested_lease:
             return False, None
         self._finish_request("completed")
         self._check_model_reply(decision, meta)
@@ -232,6 +244,9 @@ class NavigationCycle:
 
     def _apply_decision(self, decision, meta, captured):
         frame_id = meta["frame_id"]
+        lease = self.lease
+        if meta.get("run_id", lease.run_id) != lease.run_id:
+            return False, None
         if self._startup_reply_expired(decision, meta, captured):
             self.last_result = {
                 **decision,
@@ -257,11 +272,14 @@ class NavigationCycle:
                 "motion_reason": "avoidance_turn_settling",
             }
             self.last_result = decision
-        admitted, decision = self._qualify_decision(decision, frame_id, captured)
-        if not admitted:
+        sequence = meta.get("sequence", self.sequence)
+        admitted, decision = self._qualify_decision(decision, frame_id, sequence, captured, lease)
+        if not admitted or self.lease is not lease:
             return False, decision
-        self._timed("decision_apply_ms", self.lease.accept, decision, frame_id, self.sequence, captured)
-        if not self.lease.latched and self.lease.reason == "awaiting_fresh_decision":
+        self._timed("decision_apply_ms", lease.accept, decision, frame_id, sequence, captured)
+        if self.lease is not lease:
+            return False, None
+        if not lease.latched and lease.reason == "awaiting_fresh_decision":
             # Keep the image verdict, but report the actual ZERO sent
             # to Pi while waiting for a usable fresh motion permit.
             decision = {**decision, "action": "stop", "motion_reason": self.lease.reason}
@@ -269,14 +287,16 @@ class NavigationCycle:
         self.last_result = decision
         return True, decision
 
-    def _qualify_decision(self, decision, frame_id, captured):
+    def _qualify_decision(self, decision, frame_id, sequence, captured, lease):
         if self.operator_lifecycle.enabled:
-            # Generation can change while remote inference is in flight.
+            # Rebinding while inference is in flight must leave the new lease untouched.
             generation = self.generation
-            if not self._authority() or generation != self.generation:
+            if not self._authority() or self.lease is not lease or self.generation != generation:
                 self._status(None)
                 return False, self.last_result
-            decision = self.operator_lifecycle.evidence(decision, frame_id, self.sequence, captured)
+            decision = self.operator_lifecycle.evidence(decision, frame_id, sequence, captured, expected_lease=lease)
+            if decision is None:
+                return False, None
             self.last_result = decision
             if self.operator_lifecycle.qualification.count < 3:
                 self._status(decision)
