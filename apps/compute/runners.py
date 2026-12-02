@@ -21,6 +21,11 @@ from .client import ComputeClient, ComputeError, validate_wav
 
 LOG = logging.getLogger('compute')
 CONVERSATION_TASK = 'conversation.respond'
+TEXT_TASK = 'text.respond'
+
+
+def voice_greeting_available(capability) -> bool:
+    return isinstance(capability, dict) and capability.get('voice_greeting') is True
 
 
 def selected_executor():
@@ -218,7 +223,10 @@ class GoalRunner:
         self.next_capability_check = self.clock() + 10.0
         for task in tasks:
             capability = capabilities['tasks'].get(task)
-            if not isinstance(capability, dict) or capability.get('available') is not True:
+            available = isinstance(capability, dict) and capability.get('available') is True
+            if self.domain == 'voice' and task == TEXT_TASK and voice_greeting_available(capability):
+                continue
+            if not available:
                 raise ComputeError('compute_engine_unavailable', 503)
         self.status('waiting_for_input')
 
@@ -444,7 +452,7 @@ class VoiceRunner(GoalRunner):
                 and isinstance(conversation, dict)
                 and conversation.get('available') is True
             )
-            else 'text.respond'
+            else TEXT_TASK
         )
 
     def status(self, state: str, **data) -> None:
@@ -580,7 +588,16 @@ class VoiceRunner(GoalRunner):
             self.status('waiting_for_input', silence=True)
             return transcript
         response_task = self.response_task()
-        _, response = infer(response_task, text.encode('utf-8'), 'text/plain; charset=utf-8')
+        try:
+            _, response = infer(response_task, text.encode('utf-8'), 'text/plain; charset=utf-8')
+        except ComputeError as exc:
+            text_capability = (self.capability_snapshot or {}).get('tasks', {}).get(TEXT_TASK)
+            if exc.code not in {'compute_engine_unavailable', 'engine_unavailable'} or not voice_greeting_available(
+                text_capability
+            ):
+                raise
+            self.status('unavailable', error=exc.code)
+            return transcript
         if response_task == 'conversation.respond' and response['data'].get('speech_played') is True:
             return response
         reply = response['data'].get('text')
@@ -609,7 +626,7 @@ class VoiceRunner(GoalRunner):
     def run(self, *, once: bool = False) -> int:
         result = 0
         try:
-            self._start({'audio.transcribe', 'text.respond', 'audio.synthesize'})
+            self._start({'audio.transcribe', TEXT_TASK, 'audio.synthesize'})
             while not self.stop_event.is_set():
                 self._listen_turn()
                 if once:

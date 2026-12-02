@@ -419,3 +419,8 @@ Nowy tor kamery z lokalnym SSD lub TFLite udostępnia w stanie potoku pole perso
 Polecenie person_presence w działającym Face Studio sprawdza aktualną sesję kamery i świeżość obserwacji przed krótkim gestem. Polecenie korzysta z już działającego renderera LCD. Klasyczne działanie, gesty ręczne i lokalne profile głosowe są dostępne bez Venoma.
 
 Tryb Mimika i głos korzysta z uwierzytelnionego żądania WAV powiązanego ze świeżą obserwacją osoby. Pi odrzuca ten rodzaj odtwarzania podczas rozpoczętej lub właśnie zakończonej wypowiedzi użytkownika. Odłączenie lub zatrzymanie kamery unieważnia obserwację. Przy braku potwierdzenia aktualnej obecności odtwarzacz przerwie powitanie. Obsługa zwykłej rozmowy i gestów pozostaje lokalna dla ich istniejących ścieżek.
+
+Jeśli Venom zgłasza zdolność `voice_greeting`, tor rozmów może przyjąć kolejne
+samodzielne powitanie podczas niedostępności modelu tekstowego. Nadal wymaga
+dostępnej transkrypcji i syntezy. Zwykła prośba otrzymuje status niedostępności
+modelu, a nasłuch wraca do oczekiwania na następne wejście.
