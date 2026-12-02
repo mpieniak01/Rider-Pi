@@ -218,7 +218,8 @@ def _presence_fixture(monkeypatch, tmp_path):
     from services import camera_pipeline
     from services.api_core import features_api
 
-    now = time.monotonic_ns()
+    now = 5_000_000_000
+    monkeypatch.setattr(camera_pipeline, 'time', SimpleNamespace(monotonic_ns=lambda: now))
     sample = {'camera_session': 'camera', 'sequence': 4, 'captured_monotonic_ns': now}
     monkeypatch.setenv('RIDER_AUDIO_LOCK_PATH', str(tmp_path / 'speaker.lock'))
     monkeypatch.setattr(camera_pipeline.store, 'enabled', lambda: True)
@@ -271,6 +272,45 @@ def test_presence_playback_stops_when_observation_is_lost():
 
     manager = PlaybackManager(player=player, config=object())
     result, status = manager.execute(audio(), 'lost', time.monotonic() + 2, continuing=current.is_set)
+    assert status == 409
+    assert result['state'] == 'cancelled'
+    assert manager.close()
+
+
+def test_presence_playback_allows_sample_header_in_trusted_preflight(client, monkeypatch):
+    http, _, calls = client
+    origin = 'http://localhost:3300'
+    monkeypatch.setenv('RIDER_ALLOWED_ORIGINS', origin)
+    requested = {'authorization', 'content-type', 'x-rider-playback-id', 'x-rider-playback-ttl-ms', 'x-rider-presence'}
+    response = http.options(
+        '/api/voice/playback/presence',
+        headers={
+            'Origin': origin,
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': ','.join(sorted(requested)),
+        },
+    )
+    assert response.status_code in {200, 204}
+    assert response.headers['Access-Control-Allow-Origin'] == origin
+    assert requested <= set(response.headers['Access-Control-Allow-Headers'].lower().split(','))
+    assert not calls
+
+
+def test_presence_playback_stops_if_revalidating_the_observation_raises():
+    playback_started = threading.Event()
+
+    def continuing():
+        if playback_started.is_set():
+            raise OSError('detector state temporarily unavailable')
+        return True
+
+    def player(*_, stop_event, **__):
+        playback_started.set()
+        assert stop_event.wait(1)
+        return False
+
+    manager = PlaybackManager(player=player, config=object())
+    result, status = manager.execute(audio(), 'lost', time.monotonic() + 2, continuing=continuing)
     assert status == 409
     assert result['state'] == 'cancelled'
     assert manager.close()

@@ -20,7 +20,8 @@ def audio_interaction(*, user_turn: bool):
     with ExitStack() as owner:
         try:
             fd = owner.enter_context(exclusive(path, timeout_s=0))
-        except TimeoutError:
+        except OSError:
+            # Busy or unavailable: leave the speaker unclaimed and keep listening.
             yield False
             return
         if not user_turn:

@@ -594,11 +594,14 @@ class VoiceRunner(GoalRunner):
             _, response = infer(response_task, text.encode('utf-8'), 'text/plain; charset=utf-8')
         except ComputeError as exc:
             text_capability = (self.capability_snapshot or {}).get('tasks', {}).get(TEXT_TASK)
-            if exc.code not in {'compute_engine_unavailable', 'engine_unavailable'} or not voice_greeting_available(
-                text_capability
+            reason = exc.job_error if exc.code == 'compute_job_failed' else exc.code
+            if (
+                response_task != TEXT_TASK
+                or reason not in {'compute_engine_unavailable', 'engine_unavailable'}
+                or not voice_greeting_available(text_capability)
             ):
                 raise
-            self.status('unavailable', error=exc.code)
+            self.status('unavailable', error=reason)
             return transcript
         if response_task == 'conversation.respond' and response['data'].get('speech_played') is True:
             return response

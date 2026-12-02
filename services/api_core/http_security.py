@@ -18,7 +18,9 @@ _UPLOADS = {
     "/api/compute/tasks/<task>",
 }
 _METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD"
-_HEADERS = "Content-Type,Accept,Authorization,X-Rider-Params,X-Rider-Playback-Id,X-Rider-Playback-TTL-Ms"
+_HEADERS = (
+    "Content-Type,Accept,Authorization,X-Rider-Params," "X-Rider-Playback-Id,X-Rider-Playback-TTL-Ms,X-Rider-Presence"
+)
 
 
 def _origin(value):

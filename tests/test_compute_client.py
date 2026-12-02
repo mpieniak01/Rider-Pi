@@ -608,3 +608,27 @@ def test_https_and_loopback_transport_are_idle_and_allowed(url, secure):
     assert transport.secure is secure
     assert transport.connection is None
     transport.close()
+
+
+@pytest.mark.parametrize(
+    'reason,expected', [('engine_unavailable', 'engine_unavailable'), ('invalid detail with spaces', None)]
+)
+def test_failed_job_preserves_safe_reason_with_stable_public_error(reason, expected):
+    clock = Clock()
+    transport = Transport()
+    transport.state = 'failed'
+    transport.change = {'error': reason}
+    with ComputeClient(
+        'http://fixture.invalid',
+        'test',
+        'test-token',
+        'boot1',
+        transport=transport,
+        clock=clock,
+        wall_clock=clock,
+        sleeper=clock.sleep,
+    ) as client:
+        job = submit(client)
+        with pytest.raises(ComputeError, match='compute_job_failed') as error:
+            client.result(job)
+        assert error.value.job_error == expected

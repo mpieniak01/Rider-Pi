@@ -75,12 +75,16 @@ class PlaybackManager:
             if not timer_done.wait(max(0, deadline - self.clock())):
                 event.set()
             return
-        while not timer_done.is_set():
-            remaining = deadline - self.clock()
-            if remaining <= 0 or not continuing():
-                event.set()
-                return
-            timer_done.wait(min(0.1, remaining))
+        try:
+            while not timer_done.is_set():
+                remaining = deadline - self.clock()
+                if remaining <= 0 or not continuing():
+                    event.set()
+                    return
+                timer_done.wait(min(0.1, remaining))
+        except Exception:
+            # An unavailable observation cannot authorize continued playback.
+            event.set()
 
     def _invoke_player(self, data, rate, event, deadline, *, proactive):
         from apps.voice.audio.playback import PlaybackConfig, play_bytes
