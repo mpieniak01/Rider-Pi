@@ -70,13 +70,17 @@ class PlaybackManager:
 
         return None
 
-    def _expire(self, event, timer_done, deadline, continuing):
+    def _expire(self, event, timer_done, deadline, continuing=None):
+        if continuing is None:
+            if not timer_done.wait(max(0, deadline - self.clock())):
+                event.set()
+            return
         while not timer_done.is_set():
             remaining = deadline - self.clock()
-            if remaining <= 0 or (continuing is not None and not continuing()):
+            if remaining <= 0 or not continuing():
                 event.set()
                 return
-            timer_done.wait(remaining if continuing is None else min(0.1, remaining))
+            timer_done.wait(min(0.1, remaining))
 
     def _invoke_player(self, data, rate, event, deadline, *, proactive):
         from apps.voice.audio.playback import PlaybackConfig, play_bytes
