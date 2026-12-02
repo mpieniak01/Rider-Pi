@@ -154,6 +154,13 @@ class CameraProducer:
 
         data = encode(raw)
         metadata = self.metadata(captured, (raw.shape[1], raw.shape[0]), dict(IDENTITY))
+        if self.processor is not None and self.processor.engine in {"ssd", "tflite"}:
+            self.status["person_presence"] = {
+                "camera_session": self.session,
+                "sequence": metadata["sequence"],
+                "captured_monotonic_ns": captured,
+                "present": any(name == "person" for name, *_ in detections),
+            }
         self.deliver(
             data,
             metadata,

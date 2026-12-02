@@ -374,3 +374,41 @@ def test_explicit_same_profile_configure_upgrades_legacy_without_inventing_revis
     assert store.enabled()
     assert store.snapshot()["profile"] == store.DEFAULT_PROFILE
     assert manager.calls == [("s2_camera_preview", False), ("s2_camera_preview", True)]
+
+
+def test_person_presence_uses_current_unique_local_detector_frames(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import numpy as np
+
+    detections = Mock(
+        side_effect=[
+            (None, [("chair", 0.9, (0, 0, 2, 2))]),
+            (None, [("person", 0.8, (0, 0, 2, 2))]),
+        ]
+    )
+    monkeypatch.setattr(pipeline_runtime, "LocalProcessor", lambda _: SimpleNamespace(engine="ssd", process=detections))
+    now = time.monotonic_ns()
+    config = {
+        "contract_version": 1,
+        "revision": 1,
+        "profile": dict(store.DEFAULT_PROFILE, analysis_location="local", local_engine="ssd"),
+    }
+    store.write(config)
+    producer = pipeline_runtime.CameraProducer(config)
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    api = pipeline(Manager())
+    producer.array(frame, now)
+    pipeline_runtime.write_status(producer.status)
+    negative = api.status()["person_presence"]
+    assert negative["present"] is False
+    producer.array(frame, now + 1)
+    pipeline_runtime.write_status(producer.status)
+    positive = api.status()["person_presence"]
+    assert positive["present"] is True
+    assert positive["camera_session"] == negative["camera_session"] == producer.session
+    assert positive["sequence"] == negative["sequence"] + 1
+    assert positive["age_ms"] >= 0
+    monkeypatch.setattr(time, "monotonic_ns", lambda: now + 2_000_000_000)
+    assert api.status()["person_presence"] is None

@@ -411,3 +411,9 @@ Dane obejmują rozmiar źródłowej klatki, szerokość toru i robota, wysokoś�
 ## Własne parametry operatora
 
 Profile w wersji 2 są stałymi zestawami wartości. Korekta tworzy ustawienia własne na bazie wybranego profilu; przywrócenie profilu usuwa korekty. Zapis odbywa się na Pi z kontrolą rewizji i bez uruchamiania jazdy. Wersja 1 zachowuje poprzednie wartości. [Parametry, zakresy i diagnostyka](../../docs/vision-policy-parameters.md).
+
+## Obserwacja osoby dla Venoma
+
+Nowy tor kamery z lokalnym SSD lub TFLite udostępnia w stanie potoku pole person_presence. Zawiera wynik klasy person, sesję, sekwencję klatki i czasy przechwycenia oraz wieku. Bez świeżej klatki lub w starszym torze pole jest puste.
+
+Polecenie person_presence w działającym Face Studio sprawdza aktualną sesję kamery i świeżość obserwacji przed krótkim gestem. Polecenie korzysta z już działającego renderera LCD. Klasyczne działanie, gesty ręczne i lokalne profile głosowe są dostępne bez Venoma.

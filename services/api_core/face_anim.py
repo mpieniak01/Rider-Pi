@@ -82,6 +82,7 @@ def _make_sink():
 
 class _Animator:
     def __init__(self):
+        self._last_presence = None
         self._thr = None
         self._stop = threading.Event()
         self._frame_lock = threading.Lock()
@@ -215,6 +216,32 @@ class _Animator:
         if not isinstance(key, str) or not self.controller.do(key):
             raise ValueError("gesture_not_active")
 
+    def _presence_command(self, body):
+        from services.camera_pipeline import _person_presence, _runtime
+
+        if STATE.get("sink") != "lcd" or not STATE.get("running"):
+            raise ValueError("presence_face_lcd_unavailable")
+        sample = _person_presence(_runtime())
+        captured = body.get("captured_monotonic_ns")
+        sequence = body.get("sequence")
+        if (
+            sample is None
+            or not sample["present"]
+            or sample["camera_session"] != body.get("camera_session")
+            or type(sequence) is not int
+            or not 1 <= sequence <= sample["sequence"]
+            or type(captured) is not int
+            or not 0 <= time.monotonic_ns() - captured <= 1_500_000_000
+            or captured > sample["captured_monotonic_ns"]
+        ):
+            raise ValueError("person_presence_expired")
+        key = (sample["camera_session"], sequence)
+        previous = self._last_presence
+        if previous is not None and previous[0] == key[0] and key[1] <= previous[1]:
+            raise ValueError("person_presence_already_handled")
+        self._gesture_command({"id": "blink"})
+        self._last_presence = key
+
     def _expression_command(self, body, intent):
         expr = body.get("expr", "curious" if intent == "listening" else "calm")
         if not isinstance(expr, str) or expr not in EXPRESSIONS:
@@ -231,6 +258,8 @@ class _Animator:
                 self._audio_command(body)
             elif intent == "gesture":
                 self._gesture_command(body)
+            elif intent == "person_presence":
+                self._presence_command(body)
             elif intent in {"mood", "listening", "waiting"}:
                 self._expression_command(body, intent)
             else:
