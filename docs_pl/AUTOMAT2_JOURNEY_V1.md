@@ -146,8 +146,9 @@ ustawieniu kamery. Obrót w miejscu pozostaje częścią istniejącego omijania 
 trybie `auto` po kwalifikacji osobnego obrysu.
 
 Po czterech zatwierdzonych impulsach prosto Pi zatrzymuje jazdę do oceny
-kolejnego kierunku. Wybiera stronę z mniejszą liczbą własnych korekt podczas tej
-misji. Klatka zawiera `recon: {version, scan_id, side}`. Venom odsyła dokładnie
+kolejnego kierunku. Na rozpoznanym widoku Pi preferuje stronę jeszcze
+niewybraną w tej misji. Przy pierwszej wizycie lub niepewnym dopasowaniu wybiera
+stronę z mniejszą liczbą korekt w sesji. Klatka zawiera `recon: {version, scan_id, side}`. Venom odsyła dokładnie
 te pola, a Pi sprawdza dowody trzech świeżych klatek dla wybranej strony.
 Pierwsze dwie wnoszą polecenia zerowe. Trzecia może zezwolić na pojedynczy łuk.
 Po korekcie Pi odczekuje koniec zezwolenia i co najmniej 100 ms przed przyjęciem
@@ -156,11 +157,19 @@ stronę. Może wrócić do jazdy prosto przy potwierdzonym korytarzu. Przeszkoda
 torze nadal podlega dotychczasowemu omijaniu Automat2.
 
 `journey.recon` w statusie zawiera `version`, `duration_s`, `phase`
-(`advance`, `scan`, `settling`), `scan_id`, `side`, `segments` i `turns`.
-Liczniki opisują zakończone serie impulsów i zgłoszone łuki. Pamięć kierunków
-jest lokalna dla jednej misji. Osiągnięcie limitu daje `completed` z
-`recon_time_limit`. Brak potwierdzonego toru może zakończyć misję jako
-`blocked` z `recon_no_safe_exit` lub przyczyną istniejącego omijania.
+(`advance`, `scan`, `settling`), `scan_id`, `side`, `segments`, `turns`,
+`places` i `revisits`. Liczniki opisują serie impulsów, zgłoszone łuki,
+zapamiętane widoki z wybraną stroną i rozpoznane powroty. Venom zwraca
+opcjonalne `recon_place: {version: 1, id}` po dopasowaniu cech obrazu w dwóch
+kolejnych, różnych klatkach. Obie strony trzymają najwyżej 12 widoków jednej
+misji. Słaby lub niejednoznaczny obraz pomija pamięć. Identyfikator widoku
+zmienia kolejność sprawdzania stron. Każdy łuk nadal wymaga pełnych dowodów
+przejezdności.
+
+Osiągnięcie limitu daje `completed` z `recon_time_limit`. Pi kończy misję
+jako `blocked` z `recon_no_safe_exit` po pięciu kolejnych świeżych wskazaniach
+przeszkody bez dopuszczalnego manewru, również w bliskiej strefie ochronnej.
+Przerwa w obserwacji lub ustalanie obrazu po manewrze przerywa tę serię.
 
 Pi odrzuca drugi start ruchu konfliktujący z Rekonesansem przed zmianą
 zasobów. STOP i ręczne przejęcie zachowują pierwszeństwo. Podgląd może

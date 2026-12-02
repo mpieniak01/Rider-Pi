@@ -9,6 +9,27 @@ SCAN_SAMPLES = 5
 SETTLE_S = 0.1
 SAMPLE_GAP_S = 0.5
 SIDES = ("left", "right")
+MAX_REMEMBERED_PLACES = 12
+BLOCKED_REASONS = {
+    "avoidance_near_guard",
+    "avoidance_no_clear_maneuver",
+    "avoidance_recess",
+    "avoidance_selected_side_blocked",
+}
+
+
+def _place_id(decision):
+    place = decision.get("recon_place")
+    if (
+        isinstance(place, dict)
+        and set(place) == {"version", "id"}
+        and type(place["version"]) is int
+        and place["version"] == 1
+        and type(place["id"]) is int
+        and 1 <= place["id"] <= 65535
+    ):
+        return place["id"]
+    return None
 
 
 class ReconProgress:
@@ -28,12 +49,24 @@ class ReconProgress:
         self._qualified = 0
         self._last_scan_at = None
         self._blocked = 0
+        self._blocked_at = None
+        self._place = None
+        self._place_turns = {}
+        self.revisits = 0
 
     def request(self):
         return {"version": self.options["version"], "scan_id": self.scan_id, "side": self.side}
 
     def snapshot(self):
-        return {**self.request(), **self.options, "phase": self.phase, "segments": self.segments, "turns": self.turns}
+        return {
+            **self.request(),
+            **self.options,
+            "phase": self.phase,
+            "segments": self.segments,
+            "turns": self.turns,
+            "places": len(self._place_turns),
+            "revisits": self.revisits,
+        }
 
     def echo_matches(self, decision):
         echo = decision.get("recon")
@@ -56,7 +89,7 @@ class ReconProgress:
 
     def advanced(self, permit_end, *, obstacle_recovery):
         self.phase = "advance"
-        self._blocked = 0
+        self._reset_blockage()
         if obstacle_recovery:
             return
         self._advance_pulses += 1
@@ -65,6 +98,7 @@ class ReconProgress:
             self.segments += 1
             self.phase = "scan"
             self._scanned_sides.clear()
+            self._place = None
             self._settle_until = permit_end + SETTLE_S
             self._select_side(min(SIDES, key=self._side_visits.get))
 
@@ -73,14 +107,50 @@ class ReconProgress:
         self._select_side(None)
         self._advance_pulses = 0
 
-    def corrected(self, permit_end, *, survey_turn):
+    def corrected(self, permit_end, *, survey_turn, decision):
         if survey_turn:
             self._side_visits[self.side] += 1
             self.turns += 1
+            if self._place is not None and _place_id(decision) == self._place:
+                turns = self._place_turns.pop(self._place, set())
+                self._place_turns[self._place] = turns | {self.side}
+                if len(self._place_turns) > MAX_REMEMBERED_PLACES:
+                    self._place_turns.pop(next(iter(self._place_turns)))
         self.phase = "settling"
         self._settle_until = permit_end + SETTLE_S
         self._select_side(None)
-        self._advance_pulses = self._blocked = 0
+        self._advance_pulses = 0
+        self._reset_blockage()
+
+    def _reset_blockage(self):
+        self._blocked = 0
+        self._blocked_at = None
+
+    def _obstacle_stop(self, reason, captured):
+        self.obstacle()
+        if self.settling(captured) or reason not in BLOCKED_REASONS:
+            self._reset_blockage()
+            return None
+        if self._blocked_at is None or not 0 < captured - self._blocked_at <= SAMPLE_GAP_S:
+            self._blocked = 0
+        self._blocked_at = captured
+        self._blocked += 1
+        return "recon_no_safe_exit" if self._blocked >= SCAN_SAMPLES else None
+
+    def _prefer_unvisited_side(self, config, decision):
+        place = _place_id(decision)
+        if self._place is not None or place is None or not self._clear_evidence(config, decision):
+            return False
+        self._place = place
+        visited = self._place_turns.get(place)
+        if not visited:
+            return False
+        self.revisits += 1
+        candidates = set(SIDES) - visited - self._scanned_sides
+        if self.side not in visited or not candidates:
+            return False
+        self._select_side(next(side for side in SIDES if side in candidates))
+        return True
 
     @staticmethod
     def _temporal_clear(config, decision):
@@ -129,14 +199,11 @@ class ReconProgress:
     def paused(self, config, decision, captured):
         reason = decision.get("motion_reason")
         if decision.get("state") == "obstacle":
-            self.obstacle()
-            if reason in {"avoidance_no_clear_maneuver", "avoidance_selected_side_blocked"}:
-                self._blocked += 1
-            else:
-                self._blocked = 0
-            return "recon_no_safe_exit" if self._blocked >= SCAN_SAMPLES else None
-        self._blocked = 0
+            return self._obstacle_stop(reason, captured)
+        self._reset_blockage()
         if self.side is None or self.settling(captured):
+            return None
+        if reason == "recon_scanning" and self._prefer_unvisited_side(config, decision):
             return None
         consecutive = self._last_scan_at is None or 0 < captured - self._last_scan_at <= SAMPLE_GAP_S
         self._last_scan_at = captured

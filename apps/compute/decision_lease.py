@@ -447,7 +447,7 @@ class DecisionLease:
             if guidance(self.config) is not None:
                 self.correction_after = self.deadline + 0.1
             if self.recon is not None:
-                self.recon.corrected(self.deadline, survey_turn=surveying)
+                self.recon.corrected(self.deadline, survey_turn=surveying, decision=decision)
             if self.journey is not None:
                 if surveying:
                     self.journey.state, self.journey.reason = decision["action"], "recon_heading_clear"

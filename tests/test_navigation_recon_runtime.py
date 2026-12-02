@@ -115,7 +115,8 @@ def test_blocked_arc_checks_other_side_and_then_can_continue_straight():
     assert w.frame()
 
 
-def test_dead_end_with_no_qualified_avoidance_stops():
+@pytest.mark.parametrize("reason", ["avoidance_no_clear_maneuver", "avoidance_near_guard", "avoidance_recess"])
+def test_dead_end_with_no_qualified_avoidance_stops(reason):
     w = ReconWorld()
     assert w.frame()
     for _ in range(5):
@@ -124,11 +125,56 @@ def test_dead_end_with_no_qualified_avoidance_stops():
             changes={
                 "state": "obstacle",
                 "raw_state": "obstacle",
-                "motion_reason": "avoidance_no_clear_maneuver",
+                "motion_reason": reason,
             },
         )
     assert w.lease.journey.snapshot()["reason"] == "recon_no_safe_exit"
     assert w.outputs[-1] == ("halt",)
+
+
+def test_incomplete_blockage_streak_does_not_end_recon():
+    from apps.compute.recon import ReconProgress
+
+    recon = ReconProgress({"version": 1, "duration_s": 15}, lambda: 10, 0)
+    decision = {"state": "obstacle", "motion_reason": "avoidance_near_guard"}
+    for at in (10.01, 10.02, 10.03, 10.04, 10.60, 10.61, 10.62, 10.63):
+        assert recon.paused({}, decision, at) is None
+    assert recon.paused({}, decision, 10.64) == "recon_no_safe_exit"
+
+
+def test_revisiting_recognized_view_prefers_its_untried_side():
+    w = ReconWorld()
+    place_a = {"version": 1, "id": 1}
+    place_b = {"version": 1, "id": 2}
+    for expected, place in (("left", place_a), ("right", place_b)):
+        assert w.approach_scan() == expected
+        w.frame("stop", clear_count=1)
+        w.frame("stop", clear_count=2, changes={"recon_place": place})
+        assert w.steer(expected, recon_place=place)
+        while w.lease.recon.settling(w.now):
+            w.frame("stop")
+
+    assert w.approach_scan() == "left"
+    scan_id = w.lease.recon.scan_id
+    w.frame("stop", clear_count=1)
+    w.frame("stop", clear_count=2, changes={"recon_place": place_a})
+    assert w.lease.recon.side == "right"
+    assert w.lease.recon.scan_id == scan_id + 1
+    assert w.lease.journey.snapshot()["recon"]["revisits"] == 1
+    assert w.lease.journey.snapshot()["recon"]["places"] == 2
+    w.frame("stop", clear_count=1, changes={"recon_place": place_a})
+    w.frame("stop", clear_count=2, changes={"recon_place": place_a})
+    assert w.steer("right", recon_place=place_a)
+    assert w.outputs[-1][:2] == ("steer", "right")
+
+
+def test_place_id_with_bad_type_cannot_change_existing_selection():
+    w = ReconWorld()
+    assert w.approach_scan() == "left"
+    w.frame("stop", clear_count=1)
+    w.frame("stop", clear_count=2, changes={"recon_place": {"version": True, "id": 1}})
+    assert w.steer("left", recon_place={"version": 1, "id": 1})
+    assert w.lease.journey.snapshot()["recon"]["places"] == 0
 
 
 def test_recon_status_and_remaining_time_include_preparation_after_arm():

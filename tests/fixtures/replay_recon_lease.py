@@ -37,11 +37,15 @@ def main():
         lease.clock,
         recon={"version": 1, "duration_s": 30},
     )
+    probes = request.get("probe_after_stop", 0)
     for sequence in range(1, request["frames"] + 1):
         captured = sequence * 0.075
         now[0] = captured
-        if not lease.tick():
-            break
+        probe_only = not lease.tick()
+        if probe_only:
+            if probes == 0:
+                break
+            probes -= 1
         journey, recon, settling = lease.frame_context(captured)
         motion_phase = "steer_wait" if settling else "ready"
         frame_id = f"paired-{sequence}"
@@ -53,13 +57,14 @@ def main():
                 "journey": journey,
                 "recon": recon,
                 "motion_phase": motion_phase,
+                "probe_only": probe_only,
             }
         )
         decision = receive()
         now[0] = captured + 0.01
-        lease.accept(decision, frame_id, sequence, captured)
-        if lease.latched:
-            break
+        accepted = lease.accept(decision, frame_id, sequence, captured)
+        if probe_only:
+            assert not accepted, "a late reply reauthorized a stopped lease"
     send({"outputs": outputs, "journey": lease.journey.snapshot(), "latched": lease.latched, "reason": lease.reason})
 
 
