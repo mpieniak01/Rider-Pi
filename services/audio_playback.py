@@ -100,23 +100,20 @@ class PlaybackManager:
 
     def _run_playback(self, data, playback_id, rate, event, deadline, continuing):
         if event.is_set() or self.clock() >= deadline:
-            result = self._result(playback_id, 'expired', error='playback_expired')
-        else:
-            if continuing is not None and not continuing():
-                event.set()
-            played = self._invoke_player(data, rate, event, deadline, proactive=continuing is not None)
-            if event.is_set():
-                state = 'expired' if self.clock() >= deadline else 'cancelled'
-                result = self._result(playback_id, state, error='playback_' + state)
-            else:
-                result = self._result(
-                    playback_id,
-                    'played' if played else 'failed',
-                    error=None if played else 'playback_unavailable',
-                    sample_rate=rate,
-                    released=True,
-                )
-        return result
+            return self._result(playback_id, 'expired', error='playback_expired')
+        if continuing is not None and not continuing():
+            event.set()
+        played = self._invoke_player(data, rate, event, deadline, proactive=continuing is not None)
+        if event.is_set():
+            state = 'expired' if self.clock() >= deadline else 'cancelled'
+            return self._result(playback_id, state, error='playback_' + state)
+        return self._result(
+            playback_id,
+            'played' if played else 'failed',
+            error=None if played else 'playback_unavailable',
+            sample_rate=rate,
+            released=True,
+        )
 
     def execute(self, data: bytes, playback_id: str, deadline: float, *, continuing=None):
         identifier(playback_id)

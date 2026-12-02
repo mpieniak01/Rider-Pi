@@ -172,14 +172,11 @@ class CameraProducer:
         base = Path(os.getenv("SNAP_DIR", os.getenv("SNAP_BASE", "/home/pi/robot/snapshots")))
         base.mkdir(parents=True, exist_ok=True)
         at = time.time() - (self.clock() - captured) / 1_000_000_000
-        for name, payload in (("raw", data),):
-            if payload is None:
-                continue
-            target = base / (name + ".jpg")
-            temporary = target.with_suffix(".jpg.tmp")
-            temporary.write_bytes(payload)
-            os.replace(temporary, target)
-            write_metadata(target, captured_at=at, frame_id=metadata["frame_id"], shape=raw.shape)
+        target = base / "raw.jpg"
+        temporary = target.with_suffix(".jpg.tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, target)
+        write_metadata(target, captured_at=at, frame_id=metadata["frame_id"], shape=raw.shape)
 
 
 def _run_native_capture(config, stop, producer):

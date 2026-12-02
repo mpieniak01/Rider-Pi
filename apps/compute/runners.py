@@ -489,6 +489,12 @@ class VoiceRunner(GoalRunner):
             return "done"
         return "continue"
 
+    def _frame_is_voiced(self, frame):
+        if not isinstance(frame, bytes) or len(frame) != self.capture_cfg.frame_bytes:
+            raise ComputeError('invalid_compute_capture_frame')
+        samples = list(struct.iter_unpack('<h', frame))
+        return math.sqrt(sum(sample[0] ** 2 for sample in samples) / len(samples)) >= self.gate
+
     def _collect_utterance(self, capture, generation, claim_voice_turn=None):
         pre = deque(maxlen=max(1, int(200 / self.capture_cfg.frame_ms)))
         state = {"chunks": [], "started": None, "silent": 0, "waited": 0}
@@ -498,11 +504,7 @@ class VoiceRunner(GoalRunner):
                 self.status('playback_suppressed', error='voice_playback_overlap')
                 return None
             self._heartbeat('listening')
-            if not isinstance(frame, bytes) or len(frame) != self.capture_cfg.frame_bytes:
-                raise ComputeError('invalid_compute_capture_frame')
-            samples = list(struct.iter_unpack('<h', frame))
-            energy = math.sqrt(sum(sample[0] ** 2 for sample in samples) / len(samples))
-            voiced = energy >= self.gate
+            voiced = self._frame_is_voiced(frame)
             if voiced and state["started"] is None and claim_voice_turn is not None:
                 if not claim_voice_turn() or self._speaker_overlapped(generation):
                     self.status('playback_suppressed', error='voice_playback_overlap')
