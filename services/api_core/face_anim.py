@@ -217,25 +217,11 @@ class _Animator:
             raise ValueError("gesture_not_active")
 
     def _presence_command(self, body):
-        from services.camera_pipeline import _person_presence, _runtime
+        from services.camera_pipeline import validate_person_presence
 
         if STATE.get("sink") != "lcd" or not STATE.get("running"):
             raise ValueError("presence_face_lcd_unavailable")
-        sample = _person_presence(_runtime())
-        captured = body.get("captured_monotonic_ns")
-        sequence = body.get("sequence")
-        if (
-            sample is None
-            or not sample["present"]
-            or sample["camera_session"] != body.get("camera_session")
-            or type(sequence) is not int
-            or not 1 <= sequence <= sample["sequence"]
-            or type(captured) is not int
-            or not 0 <= time.monotonic_ns() - captured <= 1_500_000_000
-            or captured > sample["captured_monotonic_ns"]
-        ):
-            raise ValueError("person_presence_expired")
-        key = (sample["camera_session"], sequence)
+        key = validate_person_presence(body)
         previous = self._last_presence
         if previous is not None and previous[0] == key[0] and key[1] <= previous[1]:
             raise ValueError("person_presence_already_handled")

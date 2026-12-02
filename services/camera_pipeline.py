@@ -102,6 +102,30 @@ def _person_presence(runtime):
     }
 
 
+def current_person_presence(camera_session):
+    if not store.enabled():
+        return None
+    sample = _person_presence(_runtime())
+    if sample is None or sample["camera_session"] != camera_session or not sample["present"]:
+        return None
+    return sample
+
+
+def validate_person_presence(body):
+    sample = current_person_presence(body.get("camera_session"))
+    captured, sequence = body.get("captured_monotonic_ns"), body.get("sequence")
+    if (
+        sample is None
+        or type(sequence) is not int
+        or not 1 <= sequence <= sample["sequence"]
+        or type(captured) is not int
+        or not 0 <= time.monotonic_ns() - captured <= 1_500_000_000
+        or captured > sample["captured_monotonic_ns"]
+    ):
+        raise ValueError("person_presence_expired")
+    return sample["camera_session"], sequence
+
+
 class CameraPipeline:
     def __init__(self, manager, *, capability_fn=capabilities, sleeper=time.sleep, stopper=request_stop):
         self.manager, self.capability_fn, self.sleep = manager, capability_fn, sleeper

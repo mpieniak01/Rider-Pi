@@ -23,7 +23,7 @@ _GROUPS = {
             "/api/resource/camera/stream.mjpg",
         ),
     ),
-    "rider.audio": (1, ('/api/voice/playback', '/api/voice/playback/cancel')),
+    "rider.audio": (1, ('/api/voice/playback', '/api/voice/playback/cancel', '/api/voice/playback/presence')),
     "rider.navigation_loop": (
         1,
         (

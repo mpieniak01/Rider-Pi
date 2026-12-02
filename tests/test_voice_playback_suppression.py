@@ -196,3 +196,31 @@ def test_ownership_read_error_closes_capture_and_prevents_inference(clock):
         assert not publisher.messages
     finally:
         runner.close()
+
+
+def test_real_voice_owns_the_turn_from_first_speech_through_reply(clock, monkeypatch):
+    from apps.voice.audio.interaction import audio_interaction
+
+    def frames():
+        yield VOICED
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+        yield SILENT
+        yield SILENT
+
+    runner, _, _, _ = runner_for(clock, Capture(frames()))
+    received = []
+
+    def process(*utterance):
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+        received.append(utterance)
+
+    monkeypatch.setattr(runner, 'process', process)
+    try:
+        runner._listen_turn()
+        assert len(received) == 1
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+    finally:
+        runner.close()

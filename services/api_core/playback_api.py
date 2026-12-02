@@ -1,5 +1,8 @@
 """Authenticated raw WAV playback; never loads a synthesis engine."""
 
+import json
+from contextlib import contextmanager
+
 from flask import current_app, jsonify, request
 
 from apps.compute.client import ComputeError
@@ -20,7 +23,39 @@ def _playback_error_status(error, exc):
     return exc.status if isinstance(exc, ComputeError) and exc.status else 400
 
 
-def play():
+@contextmanager
+def presence_admission(raw_sample):
+    from apps.voice.audio.interaction import audio_interaction
+    from services.api_core.features_api import feature_manager
+    from services.camera_pipeline import current_person_presence, validate_person_presence
+
+    try:
+        sample = json.loads(raw_sample) if 0 < len(raw_sample) <= 512 else None
+        if not isinstance(sample, dict) or set(sample) != {"camera_session", "sequence", "captured_monotonic_ns"}:
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise ComputeError("presence_sample_invalid", 400) from None
+
+    with audio_interaction(user_turn=False) as available:
+        if not available:
+            raise ComputeError("playback_voice_has_priority", 409)
+        session, _ = validate_person_presence(sample)
+
+        def available_audio_route():
+            resources = feature_manager.resource_consumers()
+            owners = set(resources.get("mic", ())) | set(resources.get("speaker", ()))
+            return not owners - {"s13_venom_voice"}
+
+        if not available_audio_route():
+            raise ComputeError("playback_audio_owner_unavailable", 409)
+
+        def continuing():
+            return current_person_presence(session) is not None and available_audio_route()
+
+        yield continuing
+
+
+def play(*, proactive=False):
     manager = current_app.extensions['rider_audio_playback']
     received = manager.clock()
     try:
@@ -31,10 +66,17 @@ def play():
             return jsonify({'ok': False, 'error': 'playback_input_size'}), 413
         raw = request.headers.get('X-Rider-Playback-TTL-Ms', '')
         _validate_ttl(raw)
-        result, code = manager.execute(
-            request.get_data(cache=False), request.headers.get('X-Rider-Playback-Id'), received + int(raw) / 1000
-        )
+        if proactive and int(raw) > 4500:
+            raise ValueError('playback_ttl_invalid')
+        args = (request.get_data(cache=False), request.headers.get('X-Rider-Playback-Id'), received + int(raw) / 1000)
+        if proactive:
+            with presence_admission(request.headers.get('X-Rider-Presence', '')) as continuing:
+                result, code = manager.execute(*args, continuing=continuing)
+        else:
+            result, code = manager.execute(*args)
         return jsonify(result), code
+    except OSError:
+        return jsonify({'ok': False, 'error': 'playback_unavailable'}), 503
     except (ComputeError, ValueError) as exc:
         error = exc.code if isinstance(exc, ComputeError) else str(exc)
         return jsonify({'ok': False, 'error': error}), _playback_error_status(error, exc)
@@ -61,6 +103,9 @@ def cancel():
 def register(app, *, manager=None):
     app.extensions['rider_audio_playback'] = manager or PlaybackManager()
     app.add_url_rule('/api/voice/playback', 'rider_audio_play', play, methods=['POST'])
+    app.add_url_rule(
+        '/api/voice/playback/presence', 'rider_audio_presence', play, defaults={'proactive': True}, methods=['POST']
+    )
     app.add_url_rule('/api/voice/playback/cancel', 'rider_audio_cancel', cancel, methods=['POST'])
 
 

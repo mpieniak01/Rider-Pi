@@ -417,3 +417,5 @@ Profile w wersji 2 są stałymi zestawami wartości. Korekta tworzy ustawienia w
 Nowy tor kamery z lokalnym SSD lub TFLite udostępnia w stanie potoku pole person_presence. Zawiera wynik klasy person, sesję, sekwencję klatki i czasy przechwycenia oraz wieku. Bez świeżej klatki lub w starszym torze pole jest puste.
 
 Polecenie person_presence w działającym Face Studio sprawdza aktualną sesję kamery i świeżość obserwacji przed krótkim gestem. Polecenie korzysta z już działającego renderera LCD. Klasyczne działanie, gesty ręczne i lokalne profile głosowe są dostępne bez Venoma.
+
+Tryb Mimika i głos korzysta z uwierzytelnionego żądania WAV powiązanego ze świeżą obserwacją osoby. Pi odrzuca ten rodzaj odtwarzania podczas rozpoczętej lub właśnie zakończonej wypowiedzi użytkownika. Odłączenie lub zatrzymanie kamery unieważnia obserwację. Przy braku potwierdzenia aktualnej obecności odtwarzacz przerwie powitanie. Obsługa zwykłej rozmowy i gestów pozostaje lokalna dla ich istniejących ścieżek.

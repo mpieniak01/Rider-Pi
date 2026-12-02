@@ -481,7 +481,7 @@ class VoiceRunner(GoalRunner):
             return "done"
         return "continue"
 
-    def _collect_utterance(self, capture, generation):
+    def _collect_utterance(self, capture, generation, claim_voice_turn=None):
         pre = deque(maxlen=max(1, int(200 / self.capture_cfg.frame_ms)))
         state = {"chunks": [], "started": None, "silent": 0, "waited": 0}
         for frame in capture.frames():
@@ -495,6 +495,10 @@ class VoiceRunner(GoalRunner):
             samples = list(struct.iter_unpack('<h', frame))
             energy = math.sqrt(sum(sample[0] ** 2 for sample in samples) / len(samples))
             voiced = energy >= self.gate
+            if voiced and state["started"] is None and claim_voice_turn is not None:
+                if not claim_voice_turn() or self._speaker_overlapped(generation):
+                    self.status('playback_suppressed', error='voice_playback_overlap')
+                    return None
             outcome = self._accumulate_utterance(state, pre, frame, voiced)
             if outcome == "empty":
                 return None
@@ -502,7 +506,7 @@ class VoiceRunner(GoalRunner):
                 break
         return state["chunks"], state["started"]
 
-    def utterance(self) -> tuple[bytes, float] | None:
+    def utterance(self, *, claim_voice_turn=None) -> tuple[bytes, float] | None:
         self._current()
         self._health()
         speaker = self._speaker_state()
@@ -516,7 +520,7 @@ class VoiceRunner(GoalRunner):
                 if self._speaker_overlapped(speaker.generation):
                     self.status('playback_suppressed', error='voice_playback_overlap')
                     return None
-                collected = self._collect_utterance(capture, speaker.generation)
+                collected = self._collect_utterance(capture, speaker.generation, claim_voice_turn)
                 if collected is None:
                     return None
                 chunks, started = collected
@@ -590,14 +594,24 @@ class VoiceRunner(GoalRunner):
             raise ComputeError('compute_playback_failed')
         return speech
 
+    def _listen_turn(self):
+        from apps.voice.audio.interaction import audio_interaction
+
+        with contextlib.ExitStack() as turn:
+
+            def claim():
+                return turn.enter_context(audio_interaction(user_turn=True))
+
+            utterance = self.utterance(claim_voice_turn=claim)
+            if utterance is not None:
+                self.process(*utterance)
+
     def run(self, *, once: bool = False) -> int:
         result = 0
         try:
             self._start({'audio.transcribe', 'text.respond', 'audio.synthesize'})
             while not self.stop_event.is_set():
-                utterance = self.utterance()
-                if utterance is not None:
-                    self.process(*utterance)
+                self._listen_turn()
                 if once:
                     break
                 self.stop_event.wait(0.1)

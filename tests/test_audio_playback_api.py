@@ -9,7 +9,7 @@ import pytest
 from flask import Flask
 
 from apps.compute.runners import wav_bytes
-from services.api_core import http_contract, playback_api
+from services.api_core import http_contract, http_security, playback_api
 from services.audio_playback import PlaybackManager
 
 
@@ -23,6 +23,7 @@ def client(monkeypatch):
     calls = []
     manager = PlaybackManager(player=lambda *a, **k: calls.append((a, k)) or True, config=object())
     app = Flask(__name__)
+    http_security.install(app)
     http_contract.install(app, after_request=True)
     playback_api.register(app, manager=manager)
     yield app.test_client(), manager, calls
@@ -209,3 +210,67 @@ def test_common_stream_lock_covers_voice_cli_and_api(monkeypatch, tmp_path):
     second = playback.start_stream('wav', playback.PlaybackConfig(), logger)
     assert second is not None
     second.close()
+
+
+def _presence_fixture(monkeypatch, tmp_path):
+    import json
+
+    from services import camera_pipeline
+    from services.api_core import features_api
+
+    now = time.monotonic_ns()
+    sample = {'camera_session': 'camera', 'sequence': 4, 'captured_monotonic_ns': now}
+    monkeypatch.setenv('RIDER_AUDIO_LOCK_PATH', str(tmp_path / 'speaker.lock'))
+    monkeypatch.setattr(camera_pipeline.store, 'enabled', lambda: True)
+    monkeypatch.setattr(
+        camera_pipeline,
+        '_runtime',
+        lambda: {'state': 'active', 'camera_session': 'camera', 'person_presence': {**sample, 'present': True}},
+    )
+    monkeypatch.setattr(features_api.feature_manager, 'resource_consumers', lambda: {'mic': ['s13_venom_voice']})
+    return headers(**{'X-Rider-Presence': json.dumps(sample)})
+
+
+def test_presence_playback_auth_freshness_and_voice_priority(client, monkeypatch, tmp_path):
+    from apps.voice.audio.interaction import audio_interaction
+
+    http, _, calls = client
+    request_headers = _presence_fixture(monkeypatch, tmp_path)
+    path = '/api/voice/playback/presence'
+    assert http.post(path, data=audio(), headers={**request_headers, 'Authorization': ''}).status_code == 401
+    assert http.post(path, data=audio(), headers={**request_headers, 'X-Rider-Presence': '{}'}).status_code == 400
+    with audio_interaction(user_turn=True) as reserved:
+        assert reserved
+        response = http.post(path, data=audio(), headers=request_headers)
+        assert response.status_code == 409
+        assert response.json['error']['code'] == 'playback_voice_has_priority'
+    assert http.post(path, data=audio(), headers=request_headers).status_code == 409
+    assert not calls
+
+    from apps.voice.audio import interaction
+
+    monkeypatch.setattr(interaction, 'RECENT_VOICE_SECONDS', 0)
+    stale = {**request_headers, 'X-Rider-Presence': request_headers['X-Rider-Presence'].replace('camera"', 'old"')}
+    assert http.post(path, data=audio(), headers=stale).status_code == 400
+    result = http.post(path, data=audio(), headers=request_headers)
+    assert result.status_code == 200
+    assert result.json['meta']['contract_id'] == 'rider.audio'
+    assert result.json['data']['state'] == 'played'
+    assert http.post(path, data=audio(), headers=request_headers).json['data']['idempotent']
+    assert len(calls) == 1
+
+
+def test_presence_playback_stops_when_observation_is_lost():
+    current = threading.Event()
+    current.set()
+
+    def player(*_, stop_event, **__):
+        current.clear()
+        assert stop_event.wait(1)
+        return False
+
+    manager = PlaybackManager(player=player, config=object())
+    result, status = manager.execute(audio(), 'lost', time.monotonic() + 2, continuing=current.is_set)
+    assert status == 409
+    assert result['state'] == 'cancelled'
+    assert manager.close()

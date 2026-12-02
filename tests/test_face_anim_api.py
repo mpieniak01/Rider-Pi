@@ -201,6 +201,7 @@ def test_presence_gesture_revalidates_current_camera_and_uses_running_lcd(monkey
     animator = face_anim._Animator()
     animator.controller = Mock()
     monkeypatch.setattr(face_anim, "STATE", {"playing": True, "running": True, "sink": "lcd"})
+    monkeypatch.setattr(camera_pipeline.store, "enabled", lambda: True)
     monkeypatch.setattr(face_anim.time, "monotonic_ns", lambda: 1_000_000_002)
     monkeypatch.setattr(
         camera_pipeline,
