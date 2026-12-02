@@ -593,15 +593,8 @@ class VoiceRunner(GoalRunner):
         try:
             _, response = infer(response_task, text.encode('utf-8'), 'text/plain; charset=utf-8')
         except ComputeError as exc:
-            text_capability = (self.capability_snapshot or {}).get('tasks', {}).get(TEXT_TASK)
-            reason = exc.job_error if exc.code == 'compute_job_failed' else exc.code
-            if (
-                response_task != TEXT_TASK
-                or reason not in {'compute_engine_unavailable', 'engine_unavailable'}
-                or not voice_greeting_available(text_capability)
-            ):
+            if not self._report_text_model_unavailable(response_task, exc):
                 raise
-            self.status('unavailable', error=reason)
             return transcript
         if response_task == 'conversation.respond' and response['data'].get('speech_played') is True:
             return response
@@ -615,6 +608,18 @@ class VoiceRunner(GoalRunner):
         if not self.playback(output, 'wav', self.playback_cfg, sample_rate=rate, stop_event=self.stop_event):
             raise ComputeError('compute_playback_failed')
         return speech
+
+    def _report_text_model_unavailable(self, response_task: str, error: ComputeError) -> bool:
+        if response_task != TEXT_TASK:
+            return False
+        reason = error.job_error if error.code == 'compute_job_failed' else error.code
+        text_capability = (self.capability_snapshot or {}).get('tasks', {}).get(TEXT_TASK)
+        if reason not in {'compute_engine_unavailable', 'engine_unavailable'} or not voice_greeting_available(
+            text_capability
+        ):
+            return False
+        self.status('unavailable', error=reason)
+        return True
 
     def _listen_turn(self):
         from apps.voice.audio.interaction import audio_interaction
