@@ -79,6 +79,53 @@ def _runtime():
         return {"state": "stopped", "active_profile": None}
 
 
+def _person_presence(runtime):
+    if runtime.get("state") != "active":
+        return None
+    sample = runtime.get("person_presence")
+    if not isinstance(sample, dict) or sample.get("camera_session") != runtime.get("camera_session"):
+        return None
+    captured = sample.get("captured_monotonic_ns")
+    sequence = sample.get("sequence")
+    present = sample.get("present")
+    if type(captured) is not int or type(sequence) is not int or sequence < 1 or type(present) is not bool:
+        return None
+    age_ms = (time.monotonic_ns() - captured) / 1_000_000
+    if not 0 <= age_ms <= 1500:
+        return None
+    return {
+        "camera_session": sample["camera_session"],
+        "sequence": sequence,
+        "captured_monotonic_ns": captured,
+        "age_ms": age_ms,
+        "present": present,
+    }
+
+
+def current_person_presence(camera_session):
+    if not store.enabled():
+        return None
+    sample = _person_presence(_runtime())
+    if sample is None or sample["camera_session"] != camera_session or not sample["present"]:
+        return None
+    return sample
+
+
+def validate_person_presence(body):
+    sample = current_person_presence(body.get("camera_session"))
+    captured, sequence = body.get("captured_monotonic_ns"), body.get("sequence")
+    if (
+        sample is None
+        or type(sequence) is not int
+        or not 1 <= sequence <= sample["sequence"]
+        or type(captured) is not int
+        or not 0 <= time.monotonic_ns() - captured <= 1_500_000_000
+        or captured > sample["captured_monotonic_ns"]
+    ):
+        raise ValueError("person_presence_expired")
+    return sample["camera_session"], sequence
+
+
 class CameraPipeline:
     def __init__(self, manager, *, capability_fn=capabilities, sleeper=time.sleep, stopper=request_stop):
         self.manager, self.capability_fn, self.sleep = manager, capability_fn, sleeper
@@ -144,6 +191,7 @@ class CameraPipeline:
             "consumers": consumers,
             "effective_stages": stages,
             "latest_frame": latest,
+            "person_presence": _person_presence(runtime) if not legacy else None,
             "capture_timestamp_source": runtime.get("capture_timestamp_source"),
             "capture_timestamp_limitation": runtime.get("capture_timestamp_limitation"),
             "error": error or runtime.get("error"),

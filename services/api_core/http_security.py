@@ -10,9 +10,25 @@ from urllib.parse import urlsplit
 from flask import jsonify, request
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
-_UPLOADS = {"/api/asr", "/api/voice/asr", "/api/voice/playback", "/api/compute/tasks/<task>"}
+_UPLOADS = {
+    "/api/asr",
+    "/api/voice/asr",
+    "/api/voice/playback",
+    "/api/voice/playback/presence",
+    "/api/compute/tasks/<task>",
+}
 _METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD"
-_HEADERS = "Content-Type,Accept,Authorization,X-Rider-Params,X-Rider-Playback-Id,X-Rider-Playback-TTL-Ms"
+_HEADERS = ",".join(
+    (
+        "Content-Type",
+        "Accept",
+        "Authorization",
+        "X-Rider-Params",
+        "X-Rider-Playback-Id",
+        "X-Rider-Playback-TTL-Ms",
+        "X-Rider-Presence",
+    )
+)
 
 
 def _origin(value):

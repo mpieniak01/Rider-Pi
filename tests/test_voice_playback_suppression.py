@@ -10,7 +10,7 @@ import pytest
 from flask import Flask
 
 from apps.compute.client import ComputeError
-from apps.voice.audio import ownership
+from apps.voice.audio import interaction, ownership
 from services.api_core import playback_api
 from services.audio_playback import PlaybackManager
 from tests.test_compute_runners import Capture, selection, voice_runner, wav_bytes
@@ -25,7 +25,9 @@ def clock(monkeypatch, tmp_path):
     monkeypatch.setenv('RIDER_AUDIO_LOCK_PATH', str(tmp_path / 'audio.lock'))
     monkeypatch.setenv('RIDER_AGENT_TOKEN', 'unit-only-agent-token')
     now = [10.0]
-    monkeypatch.setattr(ownership, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    fixed_time = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(ownership, 'time', fixed_time)
+    monkeypatch.setattr(interaction, 'time', fixed_time)
     return now
 
 
@@ -194,5 +196,60 @@ def test_ownership_read_error_closes_capture_and_prevents_inference(clock):
         assert runner.capture is None
         assert not client.requests
         assert not publisher.messages
+    finally:
+        runner.close()
+
+
+def test_real_voice_owns_the_turn_from_first_speech_through_reply(clock, monkeypatch):
+    from apps.voice.audio.interaction import audio_interaction
+
+    def frames():
+        yield VOICED
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+        yield SILENT
+        yield SILENT
+
+    runner, _, _, _ = runner_for(clock, Capture(frames()))
+    received = []
+
+    def process(*utterance):
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+        received.append(utterance)
+
+    monkeypatch.setattr(runner, 'process', process)
+    try:
+        runner._listen_turn()
+        assert len(received) == 1
+        with audio_interaction(user_turn=False) as available:
+            assert not available
+        clock[0] += interaction.RECENT_VOICE_SECONDS
+        with audio_interaction(user_turn=False) as available:
+            assert available
+    finally:
+        runner.close()
+
+
+def test_unavailable_interaction_lock_skips_the_turn_and_can_recover(clock, monkeypatch):
+    runner, client, _, statuses = runner_for(clock, Capture([VOICED, SILENT, SILENT]))
+    exclusive = interaction.exclusive
+
+    def unavailable(*_args, **_kwargs):
+        raise PermissionError('interaction lock unavailable')
+
+    try:
+        monkeypatch.setattr(interaction, 'exclusive', unavailable)
+        runner._listen_turn()
+        assert not client.requests
+        assert statuses[-1]['state'] == 'playback_suppressed'
+
+        monkeypatch.setattr(interaction, 'exclusive', exclusive)
+        runner._listen_turn()
+        assert [request[0] for request in client.requests] == [
+            'audio.transcribe',
+            'conversation.respond',
+            'audio.synthesize',
+        ]
     finally:
         runner.close()

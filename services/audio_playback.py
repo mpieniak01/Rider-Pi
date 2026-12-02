@@ -70,11 +70,23 @@ class PlaybackManager:
 
         return None
 
-    def _expire(self, event, timer_done, deadline):
-        if not timer_done.wait(max(0, deadline - self.clock())):
+    def _expire(self, event, timer_done, deadline, continuing=None):
+        if continuing is None:
+            if not timer_done.wait(max(0, deadline - self.clock())):
+                event.set()
+            return
+        try:
+            while not timer_done.is_set():
+                remaining = deadline - self.clock()
+                if remaining <= 0 or not continuing():
+                    event.set()
+                    return
+                timer_done.wait(min(0.1, remaining))
+        except Exception:
+            # An unavailable observation cannot authorize continued playback.
             event.set()
 
-    def _invoke_player(self, data, rate, event, deadline):
+    def _invoke_player(self, data, rate, event, deadline, *, proactive):
         from apps.voice.audio.playback import PlaybackConfig, play_bytes
 
         cfg = self.config
@@ -82,31 +94,32 @@ class PlaybackManager:
             from apps.voice.config import load
 
             cfg = PlaybackConfig(**dict(load().get('playback') or {}))
+        if proactive and getattr(cfg, "volume", 100) == 0:
+            return False
         player = self.player or play_bytes
         played = False
         if not event.is_set() and self.clock() < deadline:
             played = player(data, 'wav', cfg, sample_rate=rate, channels=1, stop_event=event)
         return played
 
-    def _run_playback(self, data, playback_id, rate, event, deadline):
+    def _run_playback(self, data, playback_id, rate, event, deadline, continuing):
         if event.is_set() or self.clock() >= deadline:
-            result = self._result(playback_id, 'expired', error='playback_expired')
-        else:
-            played = self._invoke_player(data, rate, event, deadline)
-            if event.is_set():
-                state = 'expired' if self.clock() >= deadline else 'cancelled'
-                result = self._result(playback_id, state, error='playback_' + state)
-            else:
-                result = self._result(
-                    playback_id,
-                    'played' if played else 'failed',
-                    error=None if played else 'playback_unavailable',
-                    sample_rate=rate,
-                    released=True,
-                )
-        return result
+            return self._result(playback_id, 'expired', error='playback_expired')
+        if continuing is not None and not continuing():
+            event.set()
+        played = self._invoke_player(data, rate, event, deadline, proactive=continuing is not None)
+        if event.is_set():
+            state = 'expired' if self.clock() >= deadline else 'cancelled'
+            return self._result(playback_id, state, error='playback_' + state)
+        return self._result(
+            playback_id,
+            'played' if played else 'failed',
+            error=None if played else 'playback_unavailable',
+            sample_rate=rate,
+            released=True,
+        )
 
-    def execute(self, data: bytes, playback_id: str, deadline: float):
+    def execute(self, data: bytes, playback_id: str, deadline: float, *, continuing=None):
         identifier(playback_id)
         if type(deadline) not in (int, float) or not math.isfinite(deadline):
             raise ValueError('playback_deadline_invalid')
@@ -121,12 +134,12 @@ class PlaybackManager:
         timer_done = threading.Event()
 
         timer = threading.Thread(
-            target=self._expire, args=(event, timer_done, deadline), name='playback-deadline', daemon=True
+            target=self._expire, args=(event, timer_done, deadline, continuing), name='playback-deadline', daemon=True
         )
         result = self._result(playback_id, 'failed', error='playback_unavailable')
         try:
             timer.start()
-            result = self._run_playback(data, playback_id, rate, event, deadline)
+            result = self._run_playback(data, playback_id, rate, event, deadline, continuing)
             status = 409
             if result["ok"]:
                 status = 200

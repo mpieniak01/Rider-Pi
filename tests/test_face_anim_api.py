@@ -188,3 +188,47 @@ def test_no_lcd_spi_imports():
     assert not forbidden, f"wygląda na importy HW: {forbidden[:5]}"
 
     c.post("/face/stop", json={})
+
+
+def test_presence_gesture_revalidates_current_camera_and_uses_running_lcd(monkeypatch):
+    from unittest.mock import Mock
+
+    import pytest
+
+    from services import camera_pipeline
+    from services.api_core import face_anim
+
+    animator = face_anim._Animator()
+    animator.controller = Mock()
+    monkeypatch.setattr(face_anim, "STATE", {"playing": True, "running": True, "sink": "lcd"})
+    monkeypatch.setattr(camera_pipeline.store, "enabled", lambda: True)
+    monkeypatch.setattr(face_anim.time, "monotonic_ns", lambda: 1_000_000_002)
+    monkeypatch.setattr(
+        camera_pipeline,
+        "_runtime",
+        lambda: {
+            "state": "active",
+            "camera_session": "current",
+            "person_presence": {
+                "camera_session": "current",
+                "sequence": 4,
+                "captured_monotonic_ns": 1_000_000_000,
+                "present": True,
+            },
+        },
+    )
+    body = {
+        "intent": "person_presence",
+        "camera_session": "current",
+        "sequence": 4,
+        "captured_monotonic_ns": 1_000_000_000,
+    }
+    with pytest.raises(ValueError, match="person_presence_expired"):
+        animator.command(dict(body, camera_session="retired"))
+    animator.command(body)
+    with pytest.raises(ValueError, match="person_presence_already_handled"):
+        animator.command(body)
+    face_anim.STATE["sink"] = "file"
+    with pytest.raises(ValueError, match="presence_face_lcd_unavailable"):
+        animator.command(body)
+    animator.controller.do.assert_called_once_with("blink")

@@ -493,7 +493,10 @@ class ComputeClient:
     def _deliver_result(self, pending, observation, state):
         pending.observation = observation
         if state != 'succeeded':
-            raise ComputeError('compute_job_' + state)
+            reason = observation.get('error')
+            if not isinstance(reason, str) or not re.fullmatch(r'\w{1,100}', reason, re.ASCII):
+                reason = None
+            raise ComputeError('compute_job_' + state, job_error=reason)
         stream, sequence = pending.header['stream_id'], pending.header['sequence']
         if sequence < self._delivered.get(stream, -1) or (
             pending.header['task'] == VISION_TASK and sequence < self._submitted[stream]

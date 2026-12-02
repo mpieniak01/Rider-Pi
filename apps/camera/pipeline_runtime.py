@@ -154,6 +154,13 @@ class CameraProducer:
 
         data = encode(raw)
         metadata = self.metadata(captured, (raw.shape[1], raw.shape[0]), dict(IDENTITY))
+        if self.processor is not None and self.processor.engine in {"ssd", "tflite"}:
+            self.status["person_presence"] = {
+                "camera_session": self.session,
+                "sequence": metadata["sequence"],
+                "captured_monotonic_ns": captured,
+                "present": any(name == "person" for name, *_ in detections),
+            }
         self.deliver(
             data,
             metadata,
@@ -165,14 +172,11 @@ class CameraProducer:
         base = Path(os.getenv("SNAP_DIR", os.getenv("SNAP_BASE", "/home/pi/robot/snapshots")))
         base.mkdir(parents=True, exist_ok=True)
         at = time.time() - (self.clock() - captured) / 1_000_000_000
-        for name, payload in (("raw", data),):
-            if payload is None:
-                continue
-            target = base / (name + ".jpg")
-            temporary = target.with_suffix(".jpg.tmp")
-            temporary.write_bytes(payload)
-            os.replace(temporary, target)
-            write_metadata(target, captured_at=at, frame_id=metadata["frame_id"], shape=raw.shape)
+        target = base / "raw.jpg"
+        temporary = target.with_suffix(".jpg.tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, target)
+        write_metadata(target, captured_at=at, frame_id=metadata["frame_id"], shape=raw.shape)
 
 
 def _run_native_capture(config, stop, producer):

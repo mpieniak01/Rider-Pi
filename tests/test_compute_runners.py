@@ -582,3 +582,64 @@ def test_goal_signal_marks_stop_then_finally_closes_outside_http_lock(monkeypatc
     assert events == ['finally-close']
     assert publisher.closed
     assert restored == [cli.signal.SIGINT, cli.signal.SIGTERM]
+
+
+@pytest.mark.parametrize('terminal', [False, True])
+def test_voice_greeting_keeps_listening_when_only_the_model_is_unavailable(terminal):
+    runner, client, _, statuses, playback = voice_runner(transcript='sprawdź stan')
+    text_capability = client.tasks['text.respond']
+    text_capability['available'] = False
+    tasks = {'audio.transcribe', 'text.respond', 'audio.synthesize'}
+    try:
+        with pytest.raises(ComputeError, match='compute_engine_unavailable'):
+            runner._start(tasks)
+
+        text_capability['voice_greeting'] = True
+        runner._start(tasks)
+
+        def unavailable(task):
+            if task == 'text.respond':
+                if terminal:
+                    raise ComputeError('compute_job_failed', job_error='engine_unavailable')
+                raise ComputeError('compute_engine_unavailable', 503)
+
+        client.result_hook = unavailable
+        audio = wav_bytes(b'\0\0' * 320, 16000)
+        runner.process(audio, 999)
+        assert statuses[-1]['state'] == 'unavailable'
+        assert not playback
+        assert not runner.stop_event.is_set()
+
+        client.result_hook = None
+        client.transcript = 'dzień dobry'
+        runner.process(audio, 999)
+        assert len(playback) == 1
+
+        client.result_hook = unavailable
+        text_capability['voice_greeting'] = False
+        expected = 'compute_job_failed' if terminal else 'compute_engine_unavailable'
+        with pytest.raises(ComputeError, match=expected):
+            runner.process(audio, 999)
+    finally:
+        runner.close()
+
+
+def test_voice_greeting_does_not_hide_unavailability_of_conversation_task():
+    selected = selection()
+    selected['tasks'] = [*selected['tasks'], 'conversation.respond']
+    runner, client, _, _, playback = voice_runner(selected=selected)
+    client.tasks['text.respond']['voice_greeting'] = True
+    client.tasks['conversation.respond'] = {'available': True}
+
+    def unavailable(task):
+        if task == 'conversation.respond':
+            raise ComputeError('compute_job_failed', job_error='engine_unavailable')
+
+    client.result_hook = unavailable
+    try:
+        runner._start({'audio.transcribe', 'text.respond', 'audio.synthesize'})
+        with pytest.raises(ComputeError, match='compute_job_failed'):
+            runner.process(wav_bytes(b'\0\0' * 320, 16000), 999)
+        assert not playback
+    finally:
+        runner.close()
