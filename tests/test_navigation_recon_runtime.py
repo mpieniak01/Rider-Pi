@@ -132,11 +132,50 @@ def test_dead_end_with_no_qualified_avoidance_stops(reason):
     assert w.outputs[-1] == ("halt",)
 
 
+def test_unknown_views_exhaust_both_scan_sides_without_declaring_blockage():
+    w = ReconWorld()
+    w.approach_scan()
+    index = len(w.outputs)
+    unknown = {
+        "state": "unknown",
+        "raw_state": "unknown",
+        "reason": "temporal_uncertainty",
+        "motion_reason": "temporal_uncertainty",
+        "paths": {},
+    }
+    for _ in range(10):
+        assert not w.frame("stop", changes=unknown)
+    assert w.lease.journey.snapshot()["state"] == "waiting"
+    assert w.lease.recon.side is None
+    assert [row[0] for row in w.outputs[index:]] == ["zero"] * 10
+    assert w.frame()
+
+
+@pytest.mark.parametrize("action", ["go", "stop"])
+def test_clear_observation_with_short_permit_breaks_blockage_streak(action):
+    w = ReconWorld()
+    obstacle = {
+        "state": "obstacle",
+        "raw_state": "obstacle",
+        "motion_reason": "avoidance_near_guard",
+    }
+    for _ in range(2):
+        w.frame("stop", changes=obstacle)
+    assert not w.frame(action, changes={"valid_for_ms": 40})
+    assert w.outputs[-1][0] == "zero"
+    for _ in range(4):
+        w.frame("stop", changes=obstacle)
+        assert not w.lease.latched
+    w.frame("stop", changes=obstacle)
+    assert w.lease.journey.snapshot()["reason"] == "recon_no_safe_exit"
+    assert w.outputs[-1] == ("halt",)
+
+
 def test_incomplete_blockage_streak_does_not_end_recon():
     from apps.compute.recon import ReconProgress
 
     recon = ReconProgress({"version": 1, "duration_s": 15}, lambda: 10, 0)
-    decision = {"state": "obstacle", "motion_reason": "avoidance_near_guard"}
+    decision = {"action": "stop", "state": "obstacle", "motion_reason": "avoidance_near_guard"}
     for at in (10.01, 10.02, 10.03, 10.04, 10.60, 10.61, 10.62, 10.63):
         assert recon.paused({}, decision, at) is None
     assert recon.paused({}, decision, 10.64) == "recon_no_safe_exit"

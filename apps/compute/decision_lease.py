@@ -160,6 +160,8 @@ class DecisionLease:
             if admitted is None:
                 return False
             identity, remaining = admitted
+            if self.recon is not None:
+                self.recon.observe(decision, captured_monotonic)
             valid = decision["valid_for_ms"]
             self.last_seq = sequence
             self.reason = str(decision.get("reason", "unknown"))[:128]

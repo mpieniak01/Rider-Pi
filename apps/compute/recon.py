@@ -89,7 +89,6 @@ class ReconProgress:
 
     def advanced(self, permit_end, *, obstacle_recovery):
         self.phase = "advance"
-        self._reset_blockage()
         if obstacle_recovery:
             return
         self._advance_pulses += 1
@@ -126,10 +125,23 @@ class ReconProgress:
         self._blocked = 0
         self._blocked_at = None
 
-    def _obstacle_stop(self, reason, captured):
-        self.obstacle()
-        if self.settling(captured) or reason not in BLOCKED_REASONS:
+    def _blocking_observation(self, decision, captured):
+        reason = decision.get("motion_reason")
+        return (
+            decision.get("action") == "stop"
+            and decision.get("state") == "obstacle"
+            and isinstance(reason, str)
+            and reason in BLOCKED_REASONS
+            and not self.settling(captured)
+        )
+
+    def observe(self, decision, captured):
+        if not self._blocking_observation(decision, captured):
             self._reset_blockage()
+
+    def _obstacle_stop(self, decision, captured):
+        self.obstacle()
+        if not self._blocking_observation(decision, captured):
             return None
         if self._blocked_at is None or not 0 < captured - self._blocked_at <= SAMPLE_GAP_S:
             self._blocked = 0
@@ -199,8 +211,7 @@ class ReconProgress:
     def paused(self, config, decision, captured):
         reason = decision.get("motion_reason")
         if decision.get("state") == "obstacle":
-            return self._obstacle_stop(reason, captured)
-        self._reset_blockage()
+            return self._obstacle_stop(decision, captured)
         if self.side is None or self.settling(captured):
             return None
         if reason == "recon_scanning" and self._prefer_unvisited_side(config, decision):
@@ -223,7 +234,6 @@ class ReconProgress:
         self._scanned_sides.add(self.side)
         alternate = next((side for side in SIDES if side not in self._scanned_sides), None)
         self._select_side(alternate)
-        if alternate is not None:
-            return None
-        self.phase = "advance"
-        return None if self._clear_evidence(config, decision) else "recon_no_safe_exit"
+        if alternate is None:
+            self.phase = "advance"
+        return None
