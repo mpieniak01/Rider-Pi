@@ -132,3 +132,50 @@ must neither re-arm nor revoke the new operator's authority or camera choice.
 Without an intervention, exceeding the preparation budget still returns 504.
 Input validation and backend failures retain their own error codes. This changes
 error precedence, not driving speed, pulse duration, TTL or physical clearance.
+
+## Reconnaissance v1
+
+Select Reconnaissance in the Automat2 panel and set a duration from 15 to 120
+seconds. Send the usual explicit journey consent and
+`"recon": {"version": 1, "duration_s": 45}` to
+`POST /api/navigation/journey`. The duration starts at Pi ARM. The executor
+enforces it alongside the shorter image feedback watchdog. A regular journey
+uses its existing fields.
+
+Both peers must advertise `navigation_recon_version: 1`. Reconnaissance uses
+an accepted v3 `image` collision policy with `steer` or `auto` guidance.
+The camera must cover the selected curved and forward envelopes. In-place
+rotation remains available to the existing obstacle avoidance behavior in
+`auto` once the independent rotation envelope is calibrated and qualified.
+
+After four admitted forward pulses, Pi pauses to assess a direction. At a
+recognized view it prefers a side it has yet to select there in this mission.
+On the first visit or an uncertain match, it prefers the side with fewer
+exploration corrections. Each frame carries `recon: {version, scan_id, side}`, which Venom echoes.
+Pi checks three fresh observations of the requested path. The first two
+submit zero. The third may authorize one curved pulse. Motion decisions after
+the pulse require a capture after its permit and a settling interval of at
+least 100 ms. Pi tries the other side when the first stays unavailable and can
+continue straight with a qualified forward corridor. The existing Automat2
+avoidance policy handles obstacles in the forward path.
+
+Status includes `journey.recon` with `version`, `duration_s`, `phase`
+(`advance`, `scan`, `settling`), `scan_id`, `side`, `segments`, `turns`,
+`places` and `revisits`. Counts describe admitted pulse sequences, submitted
+exploration curves, remembered views with a chosen side and recognized
+revisits. Venom may return `recon_place: {version: 1, id}` after matching
+visual features in two consecutive distinct captures. Each peer remembers
+up to 12 views per mission. Weak or ambiguous views skip this preference.
+The view identity orders side checks. Each arc still needs the complete
+clearance evidence.
+
+The time limit reports `completed` with `recon_time_limit`. Pi ends the
+mission as `blocked` with `recon_no_safe_exit` after five consecutive fresh
+obstacle observations without an admissible maneuver, including a blocked
+near guard. Capture gaps and post-maneuver settling restart the count.
+
+Pi refuses motion starts that conflict with reconnaissance before taking
+over resources. STOP and manual takeover retain priority. A passive preview
+may share the active stream. Camera profile changes are blocked during
+reconnaissance. Explicit camera OFF ends the mission. The local Navigator's
+A* return plan can be inspected when a passive plan has already been published.

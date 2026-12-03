@@ -69,7 +69,23 @@ class OperatorLifecycle:
                 ):
                     raise ComputeError("navigation_journey_update_required")
                 identity = {"version": 1, "id": journey.get("id"), "maneuver_epoch": 0}
-                self.runner.lease.journey = JourneyProgress(identity, self.runner.clock)
+                options = journey.get("recon")
+                elapsed = 0.0
+                if options is not None:
+                    if (
+                        type(safety.get("navigation_recon_version")) is not int
+                        or safety["navigation_recon_version"] != 1
+                    ):
+                        raise ComputeError("navigation_recon_update_required")
+                    samples = (journey.get("elapsed_s", 0), safety.get("age_s", 0))
+                    if any(
+                        type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in samples
+                    ):
+                        raise ComputeError("navigation_recon_invalid")
+                    elapsed = sum(samples)
+                self.runner.lease.journey = JourneyProgress(
+                    identity, self.runner.clock, recon=options, elapsed_s=elapsed
+                )
                 self.journey_id = identity["id"]
             epoch = self.runner.run_id
             generation = safety.get("generation")
@@ -110,6 +126,8 @@ class OperatorLifecycle:
             or control.get("operation_id") != self.operation
             or safety.get("arming_mode") != "journey"
             or (safety.get("journey") or {}).get("id") != self.journey_id
+            or (safety.get("journey") or {}).get("recon")
+            != (runner.lease.journey.recon.options if runner.lease.journey.recon is not None else None)
             or (safety.get("journey") or {}).get("active") is not True
         )
 
@@ -329,8 +347,10 @@ class OperatorLifecycle:
             operator_control_version=1,
         )
 
-    def evidence(self, decision, frame_id, sequence, captured):
+    def evidence(self, decision, frame_id, sequence, captured, *, expected_lease=None):
         with self.lock:
+            if expected_lease is not None and self.runner.lease is not expected_lease:
+                return None
             if not self.enabled or not self.authorized:
                 return decision
             lease = self.runner.lease

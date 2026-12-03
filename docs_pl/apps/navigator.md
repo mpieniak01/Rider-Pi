@@ -1,9 +1,20 @@
-# Navigator Module — Autonomous Rekonesans (Reconnaissance) Mode
+# Navigator — lokalne planowanie i powrót do HOME
 
-Opis dotyczy eksperymentalnego lokalnego navigatora, osobnego od pętli Venoma.
-Start i return_home wymagają aktualnej zgody wykonawcy i kwalifikacji przejazdu;
-HTTP 202 oznacza pending, nie wykonanie. Mapa/A* nie kwalifikują samodzielnie
-bezpiecznego powrotu. [Aktualna brama ruchu](motion.md).
+Lokalny Navigator dostarcza stan pozycji i mapy oraz może opublikować bierny
+plan punktowy A* do potwierdzonego HOME. Zadania S4 (Rekonesans) i S9
+(Nawigacja) mają zablokowany start ruchu z powodu
+`navigation_traversal_unverified`. Profil kamery z analizą w Venomie może
+wcześniej zwrócić `camera_pipeline_profile_conflict`. Do odczytu stanu służy
+`GET /api/navigator/status`. API zwraca `planning_request_available: false`;
+można odczytać istniejący plan. Zobacz [jakość danych mapy i pozycji](odometry.md).
+
+Jazdę z reaktywnym omijaniem obsługuje [Automat2](../AUTOMAT2_JOURNEY_V1.md).
+Korzysta z odrębnej pętli analizy obrazu w Venomie i wykonawcy ruchu na Pi.
+Tryby łuku i obrotu oraz wymagania dla ich obrysu opisuje
+[kontrakt geometrii kolizji](../../docs/COLLISION_GEOMETRY_V1.md#axis-guidance-v1-rotation-reobservation-and-curved-steering).
+
+Poniższy opis strategii STOP/AVOID i powrotu do HOME ma charakter historyczny.
+Procedury uruchomienia opisują pierwotny projekt lokalnego nawigatora.
 
 ## Overview
 
@@ -11,8 +22,6 @@ The Navigator module implements the **Rekonesans (Reconnaissance) Epic** for aut
 
 - **Stage 1**: Reactive obstacle avoidance with STOP and AVOID strategies
 - **Stage 4**: Return-to-home navigation with A* pathfinding
-
-The navigator enables the Rider-Pi robot to autonomously explore an environment, avoid obstacles, build a mental map, and navigate back to its starting position.
 
 ## Architecture
 

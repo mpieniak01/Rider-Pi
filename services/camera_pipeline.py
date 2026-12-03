@@ -19,6 +19,11 @@ CAPTURE_UNITS = ("camera-capture@raw.service", "camera-capture@edge.service", "c
 CAMERA_GOALS = ("s14_venom_navigation", "s15_venom_perception", "s12_venom_vision", "s2_camera_preview")
 
 
+def _recon_active(safety):
+    journey = safety.get("journey") or {}
+    return journey.get("active") is True and journey.get("recon") is not None
+
+
 def _motion_active(safety):
     return safety.get("moving") or any(value != 0 for value in (safety.get("output") or {}).values())
 
@@ -302,6 +307,8 @@ class CameraPipeline:
         changed = profile != config["profile"]
         if not changed and store.enabled():
             return
+        if _recon_active(self.manager.safety_status()):
+            raise PipelineError("navigation_motion_task_active")
         selection_changed = any(profile[key] != config["profile"][key] for key in ("analysis_location", "local_engine"))
         if selection_changed:
             from apps.motion import manual_settings
@@ -340,6 +347,8 @@ class CameraPipeline:
             self._available(config["profile"])
             self._idle()
             if not store.enabled():
+                if _recon_active(self.manager.safety_status()):
+                    raise PipelineError("navigation_motion_task_active")
                 self._stop()
                 store.write(config)
             result = self.manager.set_feature("s2_camera_preview", True)

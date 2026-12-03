@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from apps.safety.journey import validate_recon
 from services.navigation_trial import NavigationTrial, TrialError, validate_request
 
 
@@ -18,7 +19,14 @@ def validate_journey_request(payload, now):
         raise TrialError("navigation_journey_invalid", 400)
     if any(char.isspace() for char in str(payload.get("request_id", ""))):
         raise TrialError("navigation_journey_invalid", 400)
-    body = validate_request({key: value for key, value in payload.items() if key != "journey_version"}, now)
+    body = validate_request(
+        {key: value for key, value in payload.items() if key not in {"journey_version", "recon"}}, now
+    )
+    if "recon" in payload:
+        try:
+            body["recon"] = validate_recon(payload["recon"])
+        except ValueError as exc:
+            raise TrialError(str(exc), 400) from exc
     return {**body, "journey_version": 1}
 
 

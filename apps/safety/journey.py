@@ -5,12 +5,26 @@ from __future__ import annotations
 import math
 
 BOOTSTRAP_S = 5.0
+RECON_VERSION = 1
+
+
+def validate_recon(value):
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"version", "duration_s"}
+        or type(value["version"]) is not int
+        or value["version"] != RECON_VERSION
+        or type(value["duration_s"]) is not int
+        or not 15 <= value["duration_s"] <= 120
+    ):
+        raise ValueError("navigation_recon_invalid")
+    return dict(value)
 
 
 def validate_arm(command, owner, context):
     mode = command.get("arming_mode", "timed")
     if mode != "journey":
-        if "journey_version" in command or "journey_id" in command:
+        if any(key in command for key in ("journey_version", "journey_id", "recon")):
             raise ValueError("navigation_journey_invalid")
         return
     if (
@@ -34,12 +48,16 @@ def validate_arm(command, owner, context):
         )
     ):
         raise ValueError("navigation_journey_invalid")
+    if "recon" in command:
+        validate_recon(command["recon"])
 
 
 class JourneyConsent:
     def __init__(self, gate):
         self.gate = gate
         self.id = None
+        self.recon = None
+        self.recon_deadline = None
         self.active = False
         self.started = None
         self.ended = None
@@ -55,14 +73,23 @@ class JourneyConsent:
         self.ended = None
         self.state = "qualifying"
         self.reason = "awaiting_fresh_qualification"
+        self.recon = validate_recon(command["recon"]) if "recon" in command else None
+        self.recon_deadline = self.started + self.recon["duration_s"] if self.recon is not None else None
         self.gate.lease_deadline = self.started + BOOTSTRAP_S
+
+    def time_limit_reached(self, now):
+        return self.active and self.recon_deadline is not None and now >= self.recon_deadline
 
     def end(self, reason):
         if self.active:
             self.active = False
             self.ended = self.gate.clock()
             self.state = (
-                "stopped" if reason in {"operator_stop", "operator_intervention", "navigation_stopped"} else "failed"
+                "completed"
+                if reason == "recon_time_limit"
+                else "stopped"
+                if reason in {"operator_stop", "operator_intervention", "navigation_stopped"}
+                else "failed"
             )
             self.reason = reason
 
@@ -94,7 +121,7 @@ class JourneyConsent:
         ):
             raise ValueError("decision_feedback_deadline_expired")
         # Called only after the controller accepts the independently bounded goal.
-        self.gate.lease_deadline = feedback
+        self.gate.lease_deadline = min(feedback, self.recon_deadline) if self.recon_deadline is not None else feedback
         self.state = "active"
         self.reason = "fresh_navigation_feedback"
 
@@ -106,6 +133,7 @@ class JourneyConsent:
             "active": self.active,
             "state": self.state,
             "reason": self.reason,
+            **({"recon": dict(self.recon)} if self.recon is not None else {}),
             "elapsed_s": round(max(0.0, endpoint - self.started), 3)
             if endpoint is not None and self.started is not None
             else 0.0,

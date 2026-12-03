@@ -1,11 +1,20 @@
-# Navigator — Autonomous Navigation
+# Navigator — Local Planning and Return to HOME
 
-This guide describes the experimental local navigator, separate from the Venom
-loop. Start/return_home require current executor authorization and traversal
-qualification; HTTP 202 means pending, not execution. A map/A* path alone does
-not qualify safe return-to-home. [Current motion gate](motion.md).
+The local Navigator reports pose and map status and can publish a passive
+point-based A* plan to a confirmed HOME. Motion startup for S4 (Reconnaissance)
+and S9 (Navigation) is blocked by `navigation_traversal_unverified`. A camera
+profile using Venom for analysis may first report `camera_pipeline_profile_conflict`.
+Read the current state via `GET /api/navigator/status`. The API reports
+`planning_request_available: false`; an existing plan can be inspected. See
+[pose and map data quality](odometry.md).
 
-The Navigator module provides autonomous exploration and navigation capabilities for the Rider-Pi robot.
+[Automat2](../AUTOMAT2_JOURNEY_V1.md) provides reactive driving and
+obstacle avoidance through its own Venom vision loop and Pi motion executor.
+The [collision geometry contract](../COLLISION_GEOMETRY_V1.md#axis-guidance-v1-rotation-reobservation-and-curved-steering)
+covers curved steering, in-place rotation and the required swept envelopes.
+
+The STOP/AVOID strategies and return-to-HOME material below document the
+original local Navigator design and its historical startup procedures.
 
 ## Overview
 

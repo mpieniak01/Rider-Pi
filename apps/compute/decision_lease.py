@@ -115,9 +115,28 @@ class DecisionLease:
             raise
         return False
 
+    @property
+    def recon(self):
+        return self.journey.recon if self.journey is not None else None
+
+    def frame_context(self, captured):
+        with self.lock:
+            journey = dict(self.journey.context) if self.journey is not None else None
+            if self.recon is None:
+                return journey, None, False
+            return journey, self.recon.request(), self.recon.settling(captured)
+
+    def _time_limit_reached(self, now):
+        if self.recon is not None and not self.latched and now >= self.recon.deadline:
+            self._halt("recon_time_limit")
+            return True
+        return False
+
     def tick(self):
         with self.lock:
             now = self.clock()
+            if self._time_limit_reached(now):
+                return False
             if (self.feedback_deadline is not None and now >= self.feedback_deadline) or (
                 self.deadline is not None and now >= self.deadline and not self._wait_for_feedback(now)
             ):
@@ -129,6 +148,8 @@ class DecisionLease:
             if self.latched:
                 return False
             now = self.clock()
+            if self._time_limit_reached(now):
+                return False
             if self.feedback_deadline is not None and now >= self.feedback_deadline:
                 self._halt("decision_timeout")
                 return False
@@ -139,16 +160,21 @@ class DecisionLease:
             if admitted is None:
                 return False
             identity, remaining = admitted
+            if self.recon is not None:
+                self.recon.observe(decision, captured_monotonic)
             valid = decision["valid_for_ms"]
             self.last_seq = sequence
             self.reason = str(decision.get("reason", "unknown"))[:128]
             if decision["action"] in {"turn_left", "turn_right", "steer_left", "steer_right"}:
-                return self._accept_turn(decision, now, remaining)
+                return self._accept_turn(decision, now, remaining, captured_monotonic)
             if decision["action"] == "stop":
-                return self._accept_stop(decision, identity, now, remaining, valid)
+                return self._accept_stop(decision, identity, now, remaining, valid, captured_monotonic)
             return self._accept_go(decision, now, remaining, valid, captured_monotonic)
 
     def _accept_go(self, decision, now, remaining, valid, captured):
+        if self.recon is not None and (self.recon.side is not None or self.recon.settling(captured)):
+            self._halt("navigation_recon_action_invalid")
+            return False
         if (
             (decision.get("state") != "clear" and decision.get("action") != "slow")
             or type(decision.get("clear_count")) is not int
@@ -176,8 +202,12 @@ class DecisionLease:
         except Exception:
             self._halt("motion_submission_failed")
             raise
-        if self.journey is not None and self.journey.clear(captured):
-            self.turn_count = 0
+        if self.journey is not None:
+            recovering = self.journey.after_correction is not None
+            if self.journey.clear(captured):
+                self.turn_count = 0
+            if self.recon is not None and decision["action"] == "go":
+                self.recon.advanced(self.deadline, obstacle_recovery=recovering)
         return True
 
     def _admit_decision(self, decision, frame_id, sequence, captured_monotonic, now):
@@ -196,7 +226,7 @@ class DecisionLease:
         if not self._reply_identity_matches(decision, identity, sequence, captured_monotonic, now):
             self._halt("decision_invalid_or_expired")
             return None
-        if (self.journey is None and "journey" in decision) or (
+        if (self.journey is None and ("journey" in decision or "recon" in decision)) or (
             self.journey is not None and not self.journey.validate_reply(decision)
         ):
             self._halt("navigation_journey_identity_mismatch")
@@ -218,6 +248,8 @@ class DecisionLease:
                 return None
             self._halt("decision_invalid_or_expired")
             return None
+        if self.recon is not None:
+            remaining = min(remaining, self.recon.deadline - now)
         return identity, remaining
 
     def _admit_maneuver_evidence(self, decision, protocol_version, captured_monotonic):
@@ -302,7 +334,7 @@ class DecisionLease:
             and self._await_fresh_capture(now)
         )
 
-    def _accept_stop(self, decision, identity, now, remaining, valid):
+    def _accept_stop(self, decision, identity, now, remaining, valid, captured):
         if identity["protocol_version"] == 3 and decision.get("terminal_stop") is True:
             self._halt(str(decision.get("motion_reason", "avoidance_no_progress")))
             return False
@@ -360,6 +392,8 @@ class DecisionLease:
         except Exception:
             self._halt("motion_submission_failed")
             raise
+        if self.recon is not None and (reason := self.recon.paused(self.config, decision, captured)):
+            self._halt(reason)
         return False
 
     @staticmethod
@@ -374,7 +408,11 @@ class DecisionLease:
             return False
         return True
 
-    def _accept_turn(self, decision, now, remaining):
+    def _accept_turn(self, decision, now, remaining, captured):
+        surveying = decision.get("motion_reason") == "recon_heading_clear"
+        if surveying and (self.recon is None or not self.recon.may_steer(self.config, decision, captured)):
+            self._halt("navigation_recon_action_invalid")
+            return False
         settings = self.config["avoidance"]
         curved = decision["action"].startswith("steer_")
         callback = self.steer if curved else self.turn
@@ -387,7 +425,7 @@ class DecisionLease:
         if not collision and not isinstance(sector, dict):
             self._halt("avoidance_invalid_sector")
             return False
-        if not self._turn_authorized(decision, settings, callback, curved, collision, sector, side):
+        if not self._turn_authorized(decision, settings, callback, curved, collision, sector, side, surveying):
             self._halt("avoidance_not_authorized")
             return False
         if curved and not self._turn_paths_clear(decision, side):
@@ -401,7 +439,8 @@ class DecisionLease:
             self.feedback_deadline = now + self.config["decision_budget_ms"] / 1000
         self.deadline = now + permit
         self.moving = True
-        self.turn_count += 1
+        if not surveying:
+            self.turn_count += 1
         self.paused_for_obstacle = False
         try:
             callback(side, duration)
@@ -409,14 +448,19 @@ class DecisionLease:
 
             if guidance(self.config) is not None:
                 self.correction_after = self.deadline + 0.1
+            if self.recon is not None:
+                self.recon.corrected(self.deadline, survey_turn=surveying, decision=decision)
             if self.journey is not None:
-                self.journey.corrected(decision["action"], self.deadline)
+                if surveying:
+                    self.journey.state, self.journey.reason = decision["action"], "recon_heading_clear"
+                else:
+                    self.journey.corrected(decision["action"], self.deadline)
         except Exception:
             self._halt("motion_submission_failed")
             raise
         return True
 
-    def _turn_authorized(self, decision, settings, callback, curved, collision, sector, side):
+    def _turn_authorized(self, decision, settings, callback, curved, collision, sector, side, surveying):
         """Keep every original maneuver permission check in the same order."""
         from services.collision_geometry import path_valid
 
@@ -427,7 +471,7 @@ class DecisionLease:
             or self.config["mode"] != "drive"
             or not self.config["verified"]
             or decision.get("model_sha256") != self.config["model_sha256"]
-            or decision.get("state") != "obstacle"
+            or decision.get("state") != ("clear" if surveying else "obstacle")
             or decision.get("farther_outlier_pixels", 0) != 0
             or (collision and not path_valid(decision, side if curved else "rotation"))
             or (not collision and (sector.get("state") != "clear" or sector.get("coverage_complete") is not True))

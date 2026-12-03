@@ -175,6 +175,17 @@ def _require_journey(status, version):
         raise ComputeError("navigation_journey_update_required", 409)
 
 
+def _require_recon(status, version):
+    if version is not None and (
+        type(version) is not int
+        or version != 1
+        or not isinstance(status, dict)
+        or type(status.get("navigation_recon_version")) is not int
+        or status["navigation_recon_version"] != version
+    ):
+        raise ComputeError("navigation_recon_update_required", 409)
+
+
 def prepare_stream(
     *,
     selection=None,
@@ -189,6 +200,7 @@ def prepare_stream(
     input_region_version=None,
     collision_geometry_version=None,
     axis_guidance_version=None,
+    recon_version=None,
 ):
     """Prepare the selected source and verify policy capabilities within one deadline."""
     streaming = native()
@@ -200,6 +212,7 @@ def prepare_stream(
         and input_region_version is None
         and collision_geometry_version is None
         and axis_guidance_version is None
+        and recon_version is None
     ):
         return None
     if journey_version is not None and (type(journey_version) is not int or journey_version != 1):
@@ -213,6 +226,7 @@ def prepare_stream(
             req = _status_request(selection, base, stream=False)
             status = _read_stream_status(opener, req, timeout_s, deadline, clock)
             _require_journey(status, journey_version)
+            _require_recon(status, recon_version)
             _require_temporal(status, temporal_version)
             _require_model_tuning(status, model_tuning_version)
             _require_input_region(status, input_region_version)
@@ -241,6 +255,7 @@ def prepare_stream(
             model_tuning_version,
             input_region_version,
             (collision_geometry_version, axis_guidance_version),
+            recon_version,
         )
     finally:
         if owns_opener and hasattr(opener, "close"):
@@ -261,6 +276,7 @@ def _prepare_native_stream(
     model_tuning_version=None,
     input_region_version=None,
     geometry_versions=(None, None),
+    recon_version=None,
 ):
     """Poll a matching native source while checking the current host capabilities."""
     collision_geometry_version, axis_guidance_version = geometry_versions
@@ -277,6 +293,7 @@ def _prepare_native_stream(
             break
         status = _read_stream_status(opener, req, remaining, deadline, clock)
         _require_journey(status, journey_version)
+        _require_recon(status, recon_version)
         _require_temporal(status, temporal_version)
         _require_model_tuning(status, model_tuning_version)
         _require_input_region(status, input_region_version)
