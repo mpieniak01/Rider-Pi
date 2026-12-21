@@ -68,6 +68,7 @@ minimum danego kierunku. Wyłączony kierunek blokuje całe polecenie.
 SDK zaokrągla poziomy wyjściowe do dyskretnych wartości.
 
 - Dodatnie i ujemne vx wymagają odpowiednio forward i backward. Dodatnie yaw oznacza skręt w prawo.
+- Przy niezerowym `vx` usuń pole `turn_mode`, również po obrocie w miejscu. W przeciwnym razie polecenie zwróci `invalid_turn_mode`.
 - Zerowe vx wymaga left lub right zgodnie ze znakiem yaw i `turn_mode=in_place`.
 - Po wycentrowaniu wyślij release bez pola analog. Globalny STOP natychmiast
   rozbraja napęd. Nadal obowiązują dotychczasowe czasy odnowień, rampy i TTL.

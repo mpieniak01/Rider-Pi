@@ -59,6 +59,7 @@ direction's configured minimum. A disabled direction rejects the entire
 command. The SDK rounds outputs to discrete levels.
 
 - Positive/negative vx requires forward/backward. Positive yaw turns right.
+- For nonzero `vx`, omit `turn_mode` entirely, including after an in-place turn. Otherwise the command fails with `invalid_turn_mode`.
 - Zero vx requires left/right according to the yaw sign and `turn_mode=in_place`.
 - At neutral send the existing release without analog fields. Use global STOP
   for immediate disarm. Keep the existing renewal interval, ramps and TTL.
