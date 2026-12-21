@@ -1,6 +1,6 @@
 """Ordered admission and actuation stages for the sole motion executor."""
 
-from apps.motion import manual_settings
+from apps.motion import analog_hold, manual_settings
 from apps.motion.actuator_contract import (
     bounded_navigation,
     decision_duration,
@@ -63,6 +63,13 @@ class ExecutorAdmission:
         return None
 
     def _prepare_command(self, command, action, mode):
+        if "analog" in command and action not in ("stop", "disarm", "estop"):
+            try:
+                analog_hold.validate(command)
+            except ValueError as exc:
+                return self._ack(command, "rejected", str(exc))
+            if self.gate.panel_id != command["panel_id"] or self.gate.arming_mode != "operator":
+                return self._ack(command, "rejected", "analog_hold_requires_panel_arm")
         rejection = self._check_motion_mode(command, action, mode)
         if rejection is not None:
             return rejection
@@ -87,6 +94,8 @@ class ExecutorAdmission:
             try:
                 expected = manual_settings.pulse(self.controls, command["direction"])
                 if command.get("device_settings") is True:
+                    if "analog" in command:
+                        expected.update(analog_hold.resolve(self.controls, command["analog"]))
                     command.update(expected)
                     if mode in {"hold", "release"}:
                         command["duration"] = manual_settings.HOLD_TIMEOUT_S
