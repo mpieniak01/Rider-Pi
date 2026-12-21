@@ -40,14 +40,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: |
+            config/agent/requirements-ci-py39.txt
+            config/agent/constraints.txt
 
       - name: Install test deps (no package build)
         run: |
           set -euo pipefail
           python -m pip install --only-binary=:all: pip==25.3
-          # Ten sam zestaw programowy co WSL; nie instalujemy opcjonalnych ML/providerów.
-          python -m pip install --only-binary=:all: -r config/agent/requirements-wsl.txt \
-                                -c config/agent/constraints.txt
+          python -m pip install --only-binary=:all: --require-hashes -r config/agent/requirements-ci-py39.txt
 
       - name: Run operator panel fixtures (isolated JavaScript)
         run: node --experimental-vm-modules --test tests/operator_panel.test.mjs tests/operator_panel_shared_review.test.mjs tests/operator_calibration.test.mjs tests/legacy_catalog.test.mjs tests/operator_camera_power.test.mjs tests/operator_remote_navigation.test.mjs
