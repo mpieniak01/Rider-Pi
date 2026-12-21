@@ -37,8 +37,7 @@ jobs:
       - name: Install deps (ruff pinned)
         run: |
           python -m pip install --only-binary=:all: pip==25.3
-          python -m pip install --only-binary=:all: -r config/agent/requirements-wsl.txt \
-                                -c config/agent/constraints.txt
+          python -m pip install --only-binary=:all: --require-hashes -r config/agent/requirements-ci-py39.txt
 
       - name: Ruff version
         run: ruff --version
