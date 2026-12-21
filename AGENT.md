@@ -136,9 +136,16 @@ git push -u origin codex/42-pupil-drift-tuning
   skrypt ogólnej diagnostyki, wdrożenie, harmonogram lub wejście na stronę panelu.
   Zgoda na kamerę, uruchomienie usług albo wdrożenie nie jest zgodą na ruch.
 
-Zgoda na jedną próbę nie uzbraja następnych testów. Przed próbą operator
-potwierdza przestrzeń, podłoże, kabel i sposób zatrzymania. Diagnostyka nie
-kasuje E-Stop ani nie włącza ruchu dla ułatwienia testu.
+Operator kieruje próbą i określa jej zakres. Agent wykonuje polecenia w tym
+zakresie. Na polecenie przerwania natychmiast zakończ pracę i odpowiedz operatorowi.
+Jeżeli narzędzie odrzuciło operację, zgłoś to od razu i podaj, czy polecenie
+dotarło do Pi. Nie przypisuj odmowy narzędzia brakowi zgody operatora.
+
+Jedna zgoda może obejmować wszystkie wymienione manewry tej samej ręcznej próby.
+Przed próbą uwzględnij przekazane już potwierdzenia przestrzeni, podłoża, kabla
+i sposobu zatrzymania. Przy niezmienionym planie i warunkach nie pytaj o to
+ponownie. Pytaj tylko o brakujące lub zmienione elementy. Zgoda nie uzbraja
+kolejnych prób. Diagnostyka nie kasuje E-Stop ani nie włącza ruchu dla ułatwienia testu.
 - **Szybkie single-tests** (przykłady dla twarzy):
 ```bash
 pytest -q tests/test_renderer_basics.py::test_basic_frame_renders_and_pupils_visible
@@ -149,7 +156,7 @@ pytest -q tests/test_blink_shift_coupling.py::test_blink_can_trigger_look_when_c
 ```bash
 curl -s http://localhost:8080/healthz | jq .
 ```
-- Test ruchu wymaga przygotowanego robota i zgody operatora (sekcja 9).
+- Test ruchu wymaga przygotowanego robota i zgody operatora (sekcja 6).
 - **BUS spy:** `python3 scripts/dev_bus-sub.py motion`
 - **Demo LCD/PNG (face):**
 ```bash
@@ -223,7 +230,7 @@ ruff format
 
 - Robot może być na kablu zasilania. Do potwierdzenia przygotowania przez operatora
   traktuj go jako niegotowy do ruchu. Najpierw opisz planowany ruch/czas/prędkość,
-  następnie uzyskaj potwierdzenie miejsca, podłoża i bezpiecznego kabla.
+  następnie sprawdź potwierdzenia operatora zgodnie z sekcją 6.
 - Jazda, skręt, wysokość i balans to działania fizyczne. Dla zmian panelu/API
   używaj odczytów oraz mocków w istniejącym lokalnym środowisku WSL.
 - Nie uzbrajaj ruchu ani nie kasuj E-Stop podczas diagnozy. Nie uruchamiaj
