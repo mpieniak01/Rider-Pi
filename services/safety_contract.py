@@ -7,6 +7,7 @@ import time
 import uuid
 from typing import Any
 
+from apps.motion import analog_hold
 from apps.motion.limits import MAX_DURATION_S
 from apps.safety.journey import validate_arm as validate_journey_arm
 from apps.safety.manual_intervention import validate as validate_intervention
@@ -164,6 +165,7 @@ def command_envelope(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("unknown action")
     _validate_stop_generation(payload, action)
     validate_intervention(payload)
+    analog_hold.validate(payload)
     command = dict(payload)
     command.update(
         action=action,

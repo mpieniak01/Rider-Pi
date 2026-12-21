@@ -54,6 +54,25 @@ STOP unieważnia także żądania czekające na negocjację kontraktu.
 Puszczenie, pointercancel, utrata capture/fokusu i ukrycie strony kończą
 przytrzymanie. Zanik strony/sieci jest ograniczony watchdogiem Pi.
 
+## Sterowanie proporcjonalne
+
+Używaj osi analogowych tylko po odczycie `control_modes.analog_hold_version=1`
+z bieżącego urządzenia. Starsze wersje mogą pominąć dodatkowe pola i ruszyć
+z pełną prędkością profilu. Wymagane są ręczne ARM operatora i związany
+`panel_id`. Polecenie analogowe nie uzbraja napędu ani nie przejmuje panelu.
+
+Dodanie `"analog":{"vx":0.5,"yaw":-0.25}` do polecenia hold w przód zadaje
+połowę nastawy jazdy do przodu i ćwierć nastawy skrętu w lewo. Obie liczby
+muszą być skończone i mieścić się w [-1, 1]. Każda niezerowa oś respektuje
+minimum danego kierunku. Wyłączony kierunek blokuje całe polecenie.
+SDK zaokrągla poziomy wyjściowe do dyskretnych wartości.
+
+- Dodatnie i ujemne vx wymagają odpowiednio forward i backward. Dodatnie yaw oznacza skręt w prawo.
+- Przy niezerowym `vx` usuń pole `turn_mode`, również po obrocie w miejscu. W przeciwnym razie polecenie zwróci `invalid_turn_mode`.
+- Zerowe vx wymaga left lub right zgodnie ze znakiem yaw i `turn_mode=in_place`.
+- Po wycentrowaniu wyślij release bez pola analog. Globalny STOP natychmiast
+  rozbraja napęd. Nadal obowiązują dotychczasowe czasy odnowień, rampy i TTL.
+
 ## Gesty, wersje i potwierdzenia
 
 Kliknięcie krótsze niż 180 ms: jeden impuls. Przytrzymanie: hold;

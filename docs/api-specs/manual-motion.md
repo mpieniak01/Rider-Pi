@@ -45,6 +45,25 @@ and generation again before dispatch. STOP invalidates pending negotiation too.
 Release, pointer cancellation, capture/focus loss and a hidden page end a hold;
 Pi's watchdog bounds browser/network loss.
 
+## Proportional manual hold
+
+Send analog input only when the current device advertises
+`control_modes.analog_hold_version=1`. Older versions can ignore extra fields
+and drive at preset speed. Keep the manual operator ARM and its bound
+`panel_id`. An analog hold cannot arm or take over a panel.
+
+Add `"analog":{"vx":0.5,"yaw":-0.25}` to a forward hold to request half
+of the forward speed setting with a quarter of the left turn setting.
+Both numbers must be finite in [-1, 1]. Each nonzero axis respects the
+direction's configured minimum. A disabled direction rejects the entire
+command. The SDK rounds outputs to discrete levels.
+
+- Positive/negative vx requires forward/backward. Positive yaw turns right.
+- For nonzero `vx`, omit `turn_mode` entirely, including after an in-place turn. Otherwise the command fails with `invalid_turn_mode`.
+- Zero vx requires left/right according to the yaw sign and `turn_mode=in_place`.
+- At neutral send the existing release without analog fields. Use global STOP
+  for immediate disarm. Keep the existing renewal interval, ramps and TTL.
+
 ## Gestures and confirmations
 
 A click shorter than 180 ms sends one pulse. A longer press enters hold and
