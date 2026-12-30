@@ -119,6 +119,25 @@ def test_profile_revision_request_replay_and_start_stop():
     assert instance.manager.calls[-1] == ("s2_camera_preview", False)
 
 
+def test_stale_power_revision_does_not_stop_restarted_camera():
+    instance = pipeline()
+    initial = instance.status()["power_revision"]
+    start, code = instance.execute(dict(command("start", request_id="start"), expected_power_revision=initial))
+    assert code == 200 and start["power_revision"] > initial
+    previous = start["power_revision"]
+    stopped, code = instance.execute(dict(command("stop", request_id="stop"), expected_power_revision=previous))
+    assert code == 200 and stopped["power_revision"] > previous
+    restarted, code = instance.execute(
+        dict(command("start", request_id="restart"), expected_power_revision=stopped["power_revision"])
+    )
+    assert code == 200 and restarted["revision"] == start["revision"]
+    calls = instance.manager.calls.copy()
+    stale, code = instance.execute(dict(command("stop", request_id="delayed"), expected_power_revision=previous))
+    assert code == 409 and stale["error"] == "camera_pipeline_power_revision_conflict"
+    assert instance.manager.calls == calls
+    assert pipeline(instance.manager).status()["power_revision"] == restarted["power_revision"]
+
+
 def test_stale_revision_and_reused_request_id_never_mutate():
     instance = pipeline()
     body = command("configure", profile=dict(store.DEFAULT_PROFILE, remote_transport="mjpeg"))

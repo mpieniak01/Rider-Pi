@@ -251,6 +251,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "power_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "profile": {
           "$ref": "#/$defs/profile"
         },
@@ -381,6 +386,11 @@
         "expected_revision": {
           "type": "integer",
           "minimum": 1
+        },
+        "expected_power_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "action": {
           "enum": [

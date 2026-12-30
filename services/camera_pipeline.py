@@ -186,6 +186,7 @@ class CameraPipeline:
             "contract_version": 1,
             "ok": error is None,
             **config,
+            "power_revision": store.power_revision(),
             "active_profile": runtime.get("active_profile") if state != "stopped" else None,
             "state": state,
             "compatibility_mode": "legacy" if legacy else None,
@@ -397,6 +398,12 @@ class CameraPipeline:
                 **self.status(operation_id=request_id, error="camera_pipeline_revision_conflict"),
                 "current_revision": store.snapshot()["revision"],
             }, 409
+        expected_power = data.get("expected_power_revision")
+        if expected_power is not None and expected_power != store.power_revision():
+            return {
+                **self.status(operation_id=request_id, error="camera_pipeline_power_revision_conflict"),
+                "current_revision": store.snapshot()["revision"],
+            }, 409
         return None
 
     def _preempt_stop(self, data):
@@ -430,6 +437,12 @@ class CameraPipeline:
             config = store.snapshot()
             if data["expected_revision"] != config["revision"]:
                 raise PipelineError("camera_pipeline_revision_conflict")
+            expected_power = data.get("expected_power_revision")
+            if expected_power is not None and expected_power != store.power_revision():
+                raise PipelineError("camera_pipeline_power_revision_conflict")
+            # Invalidate the observed generation before any side effects. An
+            # interrupted or partially failed action must also retire old commands.
+            store.advance_power_revision()
             self._apply_pipeline_action(data, config, preempted)
             response, status = self.status(operation_id=request_id), 200
         except PipelineError as exc:
