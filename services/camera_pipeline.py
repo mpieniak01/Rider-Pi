@@ -186,6 +186,7 @@ class CameraPipeline:
             "contract_version": 1,
             "ok": error is None,
             **config,
+            "power_revision": store.power_revision(),
             "active_profile": runtime.get("active_profile") if state != "stopped" else None,
             "state": state,
             "compatibility_mode": "legacy" if legacy else None,
@@ -293,15 +294,6 @@ class CameraPipeline:
         if location == "venom" and profile["remote_transport"] not in caps["remote_transports"]:
             raise PipelineError("camera_pipeline_transport_unavailable", 503)
 
-    def execute(self, data):
-        # Serialize identical OFF retries before priority cancellation, without
-        # waiting for the service lifecycle lock first.
-        if isinstance(data, dict) and data.get("action") == "stop":
-            admission = store.config_path().with_name("camera_pipeline_stop_admission.lock")
-            with runtime_lock.exclusive(admission):
-                return self._execute(data)
-        return self._execute(data)
-
     def _configure_pipeline(self, profile, config):
         self._available(profile)
         changed = profile != config["profile"]
@@ -357,7 +349,7 @@ class CameraPipeline:
         else:
             self._stop(preempted=preempted, release_orphan=True)
 
-    def _execute(self, data):
+    def execute(self, data):
         try:
             store.validate_request(data)
         except ValueError as exc:
@@ -365,16 +357,19 @@ class CameraPipeline:
         request_id = data["request_id"]
         preempted = False
         journal = store.config_path().with_name("camera_pipeline_requests.json")
-        if data["action"] == "stop":
-            response = self._admit_stop(data, journal)
-            if response is not None:
-                return response
-        if data["action"] == "stop":
-            preempted, response = self._preempt_stop(data)
-            if response is not None:
-                return response
-        with self.manager.transaction(), runtime_lock.exclusive(journal.with_suffix(".lock")):
-            return self._execute_locked(data, journal, request_id, preempted)
+        # Serialize admission, priority cancellation and the generation update
+        # across camera actions. Navigation owns the separate service transaction,
+        # so a cold navigation prepare can still be preempted before taking it.
+        with runtime_lock.exclusive(journal.with_suffix(".lock")):
+            if data["action"] == "stop":
+                response = self._admit_stop(data, journal)
+                if response is not None:
+                    return response
+                preempted, response = self._preempt_stop(data)
+                if response is not None:
+                    return response
+            with self.manager.transaction():
+                return self._execute_locked(data, journal, request_id, preempted)
 
     def _admit_stop(self, data, journal):
         request_id = data["request_id"]
@@ -397,6 +392,14 @@ class CameraPipeline:
                 **self.status(operation_id=request_id, error="camera_pipeline_revision_conflict"),
                 "current_revision": store.snapshot()["revision"],
             }, 409
+        expected_power = data.get("expected_power_revision")
+        if expected_power is not None and expected_power != store.power_revision():
+            return {
+                **self.status(operation_id=request_id, error="camera_pipeline_power_revision_conflict"),
+                "current_revision": store.snapshot()["revision"],
+            }, 409
+        if store.power_revision() >= 2**53 - 1:
+            return {"ok": False, "error": "camera_pipeline_power_revision_exhausted"}, 503
         return None
 
     def _preempt_stop(self, data):
@@ -430,6 +433,12 @@ class CameraPipeline:
             config = store.snapshot()
             if data["expected_revision"] != config["revision"]:
                 raise PipelineError("camera_pipeline_revision_conflict")
+            expected_power = data.get("expected_power_revision")
+            if expected_power is not None and expected_power != store.power_revision():
+                raise PipelineError("camera_pipeline_power_revision_conflict")
+            # Invalidate the observed generation before any side effects. An
+            # interrupted or partially failed action must also retire old commands.
+            store.advance_power_revision()
             self._apply_pipeline_action(data, config, preempted)
             response, status = self.status(operation_id=request_id), 200
         except PipelineError as exc:

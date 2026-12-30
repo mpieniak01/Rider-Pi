@@ -10,7 +10,11 @@ The machine-readable definitions and synthetic examples live in
 Pi exposes GET/POST `/api/resource/camera/pipeline`; Venom proxies it at
 `/api/v1/rider/camera/pipeline`. GET reads state without opening a camera or loading
 a model. POST accepts contract_version=1, request_id, expected_revision and action.
-Configure requires a complete profile; start/stop forbid the profile field.
+Configure requires a complete profile; start/stop forbid the profile field. The status also
+contains a persistent power_revision. A caller may provide expected_power_revision
+for compare-and-set safety; a mismatch returns HTTP 409. Every admitted pipeline
+mutation retires the previous generation before side effects, including failures.
+The profile revision retains its original meaning and legacy requests remain valid.
 
 A profile contains analysis_location (local or venom), local_engine (canny, ssd,
 tflite) and remote_transport (snapshots or mjpeg). The inactive branch is retained

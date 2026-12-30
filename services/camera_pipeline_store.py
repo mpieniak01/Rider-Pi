@@ -53,6 +53,25 @@ def snapshot():
     return data
 
 
+def power_revision():
+    path = config_path().with_name("camera_pipeline_power.json")
+    if not path.exists():
+        return 1
+    if path.stat().st_size > 128:
+        raise ValueError("camera_pipeline_power_revision_invalid")
+    value = json.loads(path.read_text())
+    if type(value) is not int or not 1 <= value < 2**53:
+        raise ValueError("camera_pipeline_power_revision_invalid")
+    return value
+
+
+def advance_power_revision():
+    revision = power_revision()
+    if revision >= 2**53 - 1:
+        raise ValueError("camera_pipeline_power_revision_exhausted")
+    _write(config_path().with_name("camera_pipeline_power.json"), revision + 1)
+
+
 def enabled():
     return config_path().is_file()
 
@@ -66,6 +85,10 @@ def validate_request(data):
     if not isinstance(data, dict):
         raise ValueError("camera_pipeline_invalid_request")
     required = {"contract_version", "request_id", "expected_revision", "action"}
+    if "expected_power_revision" in data:
+        if type(data["expected_power_revision"]) is not int or not 1 <= data["expected_power_revision"] < 2**53:
+            raise ValueError("camera_pipeline_invalid_request")
+        required.add("expected_power_revision")
     if set(data) != required | ({"profile"} if data.get("action") == "configure" else set()):
         raise ValueError("camera_pipeline_invalid_request")
     if (

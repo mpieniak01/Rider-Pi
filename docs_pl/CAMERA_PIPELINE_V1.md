@@ -20,7 +20,11 @@ Zmiana profilu zatrzymuje stary tor, potwierdza zwolnienie kamery i zapisuje now
 rewizję. Przy aktywnym podglądzie wraca jedynie pasywna kamera S2. Nie wznawia jazdy,
 analizy S14/S15 ani uzbrojenia. Konflikt z innym właścicielem jest pokazywany operatorowi.
 Stary producent bez zapisanego profilu jest oznaczony compatibility_mode=legacy;
-jawne configure/start przeprowadza go na nowy tor.
+jawne configure/start przeprowadza go na nowy tor. GET zwraca także trwałą generację
+zasilania power_revision. Opcjonalne expected_power_revision pozwala odrzucić
+spóźnione żądanie kodem 409. Każda przyjęta mutacja toru zmienia generację przed
+wykonaniem akcji. Rewizja profilu zachowuje dotychczasowe znaczenie, a stare
+żądania pozostają zgodne.
 
 Analiza lokalna nie jest automatyczną zgodą na jazdę. Zachowane są trzy znaczenia
 STOP: zero silników, zakończenie pętli z kamerą, globalny STOP/rozbrojenie.
