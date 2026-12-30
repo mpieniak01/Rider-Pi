@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 import numpy as np
 import pytest
@@ -136,6 +137,42 @@ def test_stale_power_revision_does_not_stop_restarted_camera():
     assert code == 409 and stale["error"] == "camera_pipeline_power_revision_conflict"
     assert instance.manager.calls == calls
     assert pipeline(instance.manager).status()["power_revision"] == restarted["power_revision"]
+
+
+def test_power_revision_exhaustion_preserves_readable_state(monkeypatch):
+    maximum = 2**53 - 1
+    store._write(store.config_path().with_name("camera_pipeline_power.json"), maximum)
+    instance = pipeline()
+    monkeypatch.setattr(instance, "_preempt_stop", lambda *_: pytest.fail("unexpected STOP"))
+    for action in ("start", "stop"):
+        _, code = instance.execute(dict(command(action, request_id=action), expected_power_revision=maximum))
+        assert code == 503
+        assert instance.status()["power_revision"] == maximum
+    assert instance.manager.calls == []
+
+
+def test_camera_start_cannot_cross_stop_admission(monkeypatch):
+    instance = pipeline()
+    observed = instance.status()["power_revision"]
+    start_request = dict(command("start", request_id="start"), expected_power_revision=observed)
+    stop_request = dict(command("stop", request_id="stop"), expected_power_revision=observed)
+    original_preempt = instance._preempt_stop
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = []
+
+        def preempt(data):
+            pending.append(executor.submit(instance.execute, start_request))
+            with pytest.raises(FutureTimeout):
+                pending[0].result(timeout=0.15)
+            assert store.power_revision() == observed
+            return original_preempt(data)
+
+        monkeypatch.setattr(instance, "_preempt_stop", preempt)
+        result, code = instance.execute(stop_request)
+        assert code == 200 and result["power_revision"] == observed + 1
+        stale, code = pending[0].result(timeout=3)
+        assert code == 409 and stale["error"] == "camera_pipeline_power_revision_conflict"
+    assert instance.manager.calls == []
 
 
 def test_stale_revision_and_reused_request_id_never_mutate():

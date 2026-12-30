@@ -66,7 +66,10 @@ def power_revision():
 
 
 def advance_power_revision():
-    _write(config_path().with_name("camera_pipeline_power.json"), power_revision() + 1)
+    revision = power_revision()
+    if revision >= 2**53 - 1:
+        raise ValueError("camera_pipeline_power_revision_exhausted")
+    _write(config_path().with_name("camera_pipeline_power.json"), revision + 1)
 
 
 def enabled():
